@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Герои Замка: Тактика и Магия</title>
+  <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #14161a;
+      color: #f2f4f8;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #app {
+      position:relative; height:100%; color:#f4d58c;
+      font:bold clamp(14px,2vmin,20px) Georgia, "Times New Roman", serif;
+      text-shadow:1px 2px 2px #080502;
+      --stud:radial-gradient(circle at 42% 35%,#ffeead,#ad7836 34%,#442713 48%,#110e09 60%,transparent 69%);
+    }
+    #field { width:100%; height:100%; display:block; touch-action:none }
+    header,footer,.box,article,button {
+      background:var(--grain),linear-gradient(115deg,#211f1b,#433e34 25%,#272623 50%,#433d34 75%,#211e1a);
+      border:4px ridge #ad8244;
+      box-shadow:inset 0 0 0 2px #140c07,inset 0 0 15px 5px #100a06cc,0 3px 7px #080503;
+    }
+    header,footer {
+      position:absolute; left:0; width:100%; display:flex; align-items:center;
+      justify-content:space-between; gap:1em; padding:.5em max(24px,4vw);
+    }
+    header { top:0 }
+    footer { bottom:0 }
+    header::after,footer::after {
+      content:""; position:absolute; inset:3px; pointer-events:none;
+      background:var(--stud) top left,var(--stud) top right,var(--stud) bottom left,var(--stud) bottom right;
+      background-size:12px 12px; background-repeat:no-repeat;
+    }
+    #queue,.row { display:flex; align-items:center; gap:.45em }
+    #queue { flex:1; justify-content:center; min-width:0 }
+    #queue canvas,#portrait,article canvas {
+      width:min(6vh,5vw,58px); min-width:0; aspect-ratio:1; border:3px ridge #9f845a;
+      background:radial-gradient(#607184,#142332); box-shadow:0 0 0 2px #140d06;
+    }
+    #queue .foe { background:radial-gradient(#a35030,#3b1410) }
+    #queue canvas:first-child,#portrait { border-color:#ffd365; box-shadow:0 0 0 1px #1b1003,0 0 10px #ffbf46aa }
+    #portrait { width:min(10vh,90px) }
+    #info { flex:1 }
+    strong { font-size:1.27em; color:#ffdf91 }
+    #stats { color:#f2dfbb; word-spacing:.2em; margin-top:.15em }
+    small { display:block; color:#dbc99f; margin-top:.22em; font-size:.91em }
+    b,h2 { color:#ffda74; font-size:1.25em }
+    button {
+      cursor:pointer; font:inherit; color:#ffe5a3; text-shadow:inherit; padding:.72em 1em;
+      background:var(--grain),linear-gradient(#704634,#381c11);
+      box-shadow:inset 0 0 0 1px #291206,inset 0 0 8px #120700,0 2px 3px #090500;
+    }
+    button:hover:enabled { filter:brightness(1.25) }
+    button:active { transform:translateY(2px) }
+    button:disabled { opacity:.65; cursor:default }
+    .gold { background:var(--grain),linear-gradient(#993e23,#4e120e); border-color:#d3a054 }
+    #skill { max-width:32%; touch-action:none }
+    #heal { max-width:23%; background:var(--grain),linear-gradient(#41603d,#18351f) }
+    #hint { line-height:1.15; min-height:2.3em }
+    #menu { position:absolute; inset:0; display:grid; place-items:center; background:#100a05aa; overflow:auto }
+    #menu:empty { display:none }
+    #menu:has(> #sound) { padding-top:3.6em }
+    #menu > #sound { position:absolute; top:.4em; right:.6em }
+    #sound { padding:.48em .65em; white-space:nowrap }
+    .box { text-align:center; padding:1.25em; max-width:96%; margin:auto }
+    h2 { margin:0 0 .4em; font-size:1.7em }
+    .box button { margin:.4em }
+    article { width:13em; padding:.75em; align-self:stretch; display:flex; flex-direction:column; justify-content:space-between; gap:.5em }
+    article canvas { width:4em; margin:auto }
+    .box .row { margin:1em auto; justify-content:center }
+    .elite article { border-color:#ffd05c; box-shadow:inset 0 0 22px #bb69064d,0 0 8px #e6ad4655 }
+    .elite small:last-child { color:#ffcf55 }
+    .title header,.title footer { display:none }
+    .title #menu {
+      justify-items:start;
+      background:linear-gradient(90deg,#0d0c0cbf,transparent 70%),linear-gradient(transparent 52%,#0e0b07aa),
+                 url(valley.png) 68% center / cover;
+      box-shadow:inset 0 0 10vmin #100901;
+    }
+    .settings { position:absolute; top:3vmin; right:3vmin; display:flex; gap:5px; z-index:1 }
+    .settings button { padding:.5em .8em }
+    .settings [aria-pressed=true] { color:#fff0aa; border-color:#ffd072 }
+    .title .box {
+      position:relative; margin:0 0 0 7vw; width:42vw; padding:4vmin 1em;
+      outline:1px solid #ac8347; outline-offset:4px;
+      background:var(--grain),radial-gradient(ellipse,#47241a,#160f0b);
+      box-shadow:inset 0 0 32px #080401,0 10px 40px #080401aa;
+    }
+    .title .box::before,.title .box::after {
+      content:"◆"; position:absolute; left:50%; transform:translate(-50%,-50%);
+      font-size:1.5em; color:#ffda79; text-shadow:0 2px 3px #120902;
+    }
+    .title .box::before { top:0 }
+    .title .box::after { top:100% }
+    h1 {
+      font-size:min(5vw,10vh); line-height:1.08; margin:0; font-variant:small-caps;
+      background:linear-gradient(#fff4bf,#eda743 48%,#fff2aa 52%,#c58a38);
+      background-clip:text; color:transparent; text-shadow:none; filter:drop-shadow(0 3px 1px #170805);
+    }
+    h1 span { display:block; font-size:.72em; color:#f4d18c; margin-top:.15em }
+    .title p { margin:1.3em auto; font-size:1.18em; color:#f4dcad }
+    .title .gold { font-size:1.4em; min-width:55%; margin:0; padding:.55em 1em }
+    #company { position:absolute; width:min(50vw,92vh); right:1%; bottom:11%; filter:drop-shadow(0 7px 5px #140c09aa) }
+    @media(orientation:portrait){
+      .title #menu { align-items:start; background-position:70% center }
+      .title .box { margin:19vh auto 0; width:86vw; padding:3vh .5em }
+      h1 { font-size:10vw }
+      #company { width:min(98vw,78vh); bottom:5%; right:50%; transform:translateX(50%) }
+    }
+    @media(max-width:760px),(max-height:500px){
+      #app { font-size:13px }
+      header,footer { gap:.4em; padding:.4em 18px }
+      button { padding:.6em }
+      #portrait { width:4em }
+      #queue { gap:3px }
+      #queue canvas { width:4.6vw }
+      #heal { padding:.4em; font-size:.92em }
+    }
+    @media(max-width:600px) and (orientation:portrait){
+      header,footer { flex-wrap:wrap; font-size:14px }
+      #queue { order:5; flex-basis:100% }
+      #queue canvas { width:10vw }
+      #info { flex-basis:70% }
+      #skill,#end { flex:1; max-width:none; align-self:stretch }
+      #heal { flex-basis:100%; max-width:none }
+      .box .row { flex-direction:column }
+      article { width:100%; flex-direction:row; align-items:center; gap:.4em }
+      article canvas { width:3em }
+    }
+    @media(max-height:500px){
+      #portrait { display:none }
+      #queue canvas { width:8vh }
+      .box { padding:.5em }
+      .box .row { margin:.4em auto }
+      article { width:28vw; padding:.4em }
+      article canvas { width:3em }
+      button { padding:.38em }
+    }
+  </style>
+</head>
+<body oncontextmenu="return false;">
+  <div id="app" class="title">
+    <canvas id="field"></canvas>
+    <header><strong id="wave"></strong><div id="queue"></div><b class="row"><canvas width="24" height="24" id="coin"></canvas><span id="money"></span></b><button id="pause">Ⅱ</button></header>
+    <footer>
+      <canvas id="portrait"></canvas>
+      <div id="info"><strong id="name"></strong><div id="stats"></div><small id="hint"></small></div>
+      <button id="skill" aria-describedby="hint"></button><button id="end" class="gold"></button>
+      <button id="heal" hidden></button>
+    </footer>
+    <div id="menu"><button id="sound"></button></div>
+  </div>
+  <script src="yg-wrapper.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
