@@ -813,7 +813,9 @@
   }
   coin.fillStyle = '#ffef99';
   coin.fillRect(10,7,4,10);
-  let width,height,cw,ch,left,top,upper,hexes,hover;
+  const header = document.querySelector('header');
+  const footer = document.querySelector('footer');
+  let width,height,cw,ch,left,top,hexes,hover;
   const centerX = c => left+(c.x+.5+(c.y%2)*.5)*cw;
   const centerY = c => top+(c.y+2/3)*ch;
 
@@ -827,7 +829,9 @@
     return path;
   }
   function cellAt(event) {
+    if (!hexes) return;
     const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
     const x = (event.clientX-bounds.left)*canvas.width/bounds.width;
     const y = (event.clientY-bounds.top)*canvas.height/bounds.height;
     return cells.find(c=>ctx.isPointInPath(hexes.get(c),x,y));
@@ -838,32 +842,44 @@
   canvas.onpointerleave = ()=>hover = null;
 
   function resize() {
-    width = canvas.clientWidth;
-    height = canvas.clientHeight;
-    const ratio = Math.min(devicePixelRatio,2);
-    canvas.width = width*ratio;
-    canvas.height = height*ratio;
-    ctx.setTransform(ratio,0,0,ratio,0,0);
+    const bounds = canvas.getBoundingClientRect();
+    width = bounds.width;
+    height = bounds.height;
+    hover = null;
+    if (!width || !height) {
+      hexes = null;
+      return;
+    }
+
+    const ratio = Math.min(window.devicePixelRatio || 1,2);
+    const pixelWidth = Math.max(1,Math.round(width*ratio));
+    const pixelHeight = Math.max(1,Math.round(height*ratio));
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    ctx.setTransform(pixelWidth/width,0,0,pixelHeight/height,0,0);
     ctx.imageSmoothingQuality = 'high';
-    upper = document.querySelector('header').getBoundingClientRect().bottom;
-    const lower = document.querySelector('footer').getBoundingClientRect().top;
+
+    const upper = Math.max(0,header.getBoundingClientRect().bottom-bounds.top);
+    const lower = Math.min(height,footer.getBoundingClientRect().top-bounds.top);
     const space = lower-upper;
-    ch = Math.min((space-14)/6.45,width/5.8);
-    cw = Math.min(width*.975/7.5,ch*1.74);
+    if (space <= 0) {
+      hexes = null;
+      return;
+    }
+    ch = space/6.45;
+    cw = width*.975/7.5;
     left = (width-cw*7.5)/2;
     top = upper+(space-ch*16/3)*.86;
     hexes = new Map(cells.map(c=>[c,hexagon(c)]));
-    hover = null;
   }
   function landscape() {
-    const view = Math.min(scenery.width,scenery.height*width/(height-upper)*1.55);
+    const view = Math.min(scenery.width,scenery.height*width/height*1.55);
     const offset = Math.min(scenery.width-view, (scenery.width-view)*.83);
-    const horizon = top+ch*.72;
-    const skyHeight = horizon-upper+2;
-    const skyWidth = Math.max(view*.85,Math.min(view,skyHeight*7.7));
+    const horizon = hexes ? top+ch*.72 : height/2;
+    const skyWidth = Math.max(view*.85,Math.min(view,horizon*7.7));
     const skyX = offset+(view-skyWidth)*.78;
-    const skyCrop = Math.min(289,skyHeight*skyWidth/width*1.48);
-    ctx.drawImage(scenery,skyX,289-skyCrop,skyWidth,skyCrop,0,upper-2,width,skyHeight);
+    const skyCrop = Math.min(289,horizon*skyWidth/width*1.48);
+    ctx.drawImage(scenery,skyX,289-skyCrop,skyWidth,skyCrop,0,0,width,horizon);
     ctx.drawImage(scenery,skyX,288,skyWidth,scenery.height-288,0,horizon-1,width,height-horizon+1);
   }
   function drawBoard() {
@@ -991,13 +1007,15 @@
         action();
       }
     }
-    landscape();
-    ctx.save();
-    if (shake) ctx.translate(Math.sin(clock)*shake/38,Math.cos(clock)*shake/45);
-    drawBoard();
-    units.filter(living).sort((a,b)=>a.y-b.y).forEach(drawUnit);
-    drawEffects();
-    ctx.restore();
+    if (width && height) landscape();
+    if (hexes) {
+      ctx.save();
+      if (shake) ctx.translate(Math.sin(clock)*shake/38,Math.cos(clock)*shake/45);
+      drawBoard();
+      units.filter(living).sort((a,b)=>a.y-b.y).forEach(drawUnit);
+      drawEffects();
+      ctx.restore();
+    }
     requestAnimationFrame(frame);
   }
   document.addEventListener('visibilitychange',()=>{
@@ -1006,7 +1024,8 @@
   });
   titleScreen();
   const observer = new ResizeObserver(resize);
-  for (const el of document.querySelectorAll('header,footer,#field')) observer.observe(el);
+  for (const el of [header,footer,canvas]) observer.observe(el);
+  window.addEventListener('resize',resize);
   $('app').inert = false;
   YG.ready();
 })();
