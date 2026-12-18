@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="facet" x2=".3" y2="1">
+      <stop stop-color="#adf4ff"/>
+      <stop offset=".43" stop-color="#55c8f9"/>
+      <stop offset="1" stop-color="#3a54ac"/>
+    </linearGradient>
+  </defs>
+  <path d="M16 1.8 26 8l3.3 12-7.2 7.4L16 30.3l-6.1-2.9L2.7 20 6 8z" fill="url(#facet)" stroke="#142a55" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="m16 2 4.8 8.6L26 8 16 2Z" fill="#ddfaff"/>
+  <path d="m6 8 5.4 2.6L16 2z" fill="#8fe4fc"/>
+  <path d="m6 8 5.4 2.6L8 20l-5.3 0z" fill="#53b9ec"/>
+  <path d="m26 8-5.2 2.6L24 20h5.3z" fill="#3288ca"/>
+  <path d="M8 20h16l-8 10z" fill="#4d90e3"/>
+  <path d="m24 20-8 10 6.1-2.6 7.2-7.4z" fill="#283e88"/>
+  <path d="M11.4 10.6h9.4L24 20H8z" fill="url(#facet)" stroke="#b3eeff" stroke-width=".65"/>
+  <path d="M11 14v4m-2-2h4M17 5l1.2 2.3" stroke="#ecfbff" stroke-linecap="round"/>
+</svg>

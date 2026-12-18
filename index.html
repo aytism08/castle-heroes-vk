@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Герои Замка: Тактика и Магия</title>
+  <link rel="icon" href="assets/gold.svg" type="image/svg+xml">
   <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
   <style>
     * {
@@ -33,7 +34,7 @@
     #field {
       position:absolute; inset:0; width:100%; height:100%;
       display:block; touch-action:none;
-      background:url(valley.png) 68% center / cover;
+      background:var(--valley-art,url(valley.png)) 68% center / cover;
     }
     header,footer,.box,article,button {
       background:var(--grain),linear-gradient(115deg,#211f1b,#433e34 25%,#272623 50%,#433d34 75%,#211e1a);
@@ -76,6 +77,7 @@
     .gold { background:var(--grain),linear-gradient(#993e23,#4e120e); border-color:#d3a054 }
     #skill { max-width:32%; touch-action:none }
     #heal { max-width:23%; background:var(--grain),linear-gradient(#41603d,#18351f) }
+    #ability-detail { color:#ffdfa0; line-height:1.15 }
     #hint { line-height:1.15; min-height:2.3em }
     #menu { position:absolute; inset:0; display:grid; place-items:center; background:#100a05aa; overflow:auto }
     #menu:empty { display:none }
@@ -94,7 +96,7 @@
     .title #menu {
       justify-items:start;
       background:linear-gradient(90deg,#0d0c0cbf,transparent 70%),linear-gradient(transparent 52%,#0e0b07aa),
-                 url(valley.png) 68% center / cover;
+                 var(--valley-art,url(valley.png)) 68% center / cover;
       box-shadow:inset 0 0 10vmin #100901;
     }
     .settings { position:absolute; top:3vmin; right:3vmin; display:flex; gap:5px; z-index:1 }
@@ -157,20 +159,29 @@
       button { padding:.38em }
     }
   </style>
+  <link rel="stylesheet" href="campaign.css">
 </head>
 <body oncontextmenu="return false;">
   <div id="app" class="title">
     <canvas id="field"></canvas>
-    <header><strong id="wave"></strong><div id="queue"></div><b class="row"><canvas width="24" height="24" id="coin"></canvas><span id="money"></span></b><button id="pause">Ⅱ</button></header>
+    <header><div><strong id="wave"></strong><small id="boss-label" hidden></small></div><div id="queue"></div><b class="row"><img src="assets/gold.svg" class="currency-icon" alt=""><span class="sr-only" id="money-label"></span><span id="money"></span></b><div class="battle-controls"><button id="autobattle" type="button"></button><button id="pause">Ⅱ</button></div></header>
     <footer>
       <canvas id="portrait"></canvas>
-      <div id="info"><strong id="name"></strong><div id="stats"></div><small id="hint"></small></div>
+      <div id="info"><strong id="name"></strong><div id="stats"></div><small id="ability-detail" hidden></small><small id="hint"></small></div>
       <button id="skill" aria-describedby="hint"></button><button id="end" class="gold"></button>
       <button id="heal" hidden></button>
     </footer>
     <div id="menu"><button id="sound"></button></div>
+    <div id="orientation-gate" hidden>
+      <div class="box">
+        <div class="orientation-icon" aria-hidden="true">↻</div>
+        <strong id="orientation-message" role="status"></strong>
+      </div>
+    </div>
   </div>
   <script src="yg-wrapper.js"></script>
+  <script src="campaign.js"></script>
+  <script src="campaign-art.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

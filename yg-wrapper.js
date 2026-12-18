@@ -1,31 +1,16 @@
 const YG = window.YG = (() => {
-  const vkBridge = window.vkBridge?.isStandalone?.() ? null : window.vkBridge;
+  const local = location.protocol==='file:' ||
+    ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  let vkBridge = window.vkBridge?.isStandalone?.() ? null : window.vkBridge;
   const localSaveKey = 'yg_save';
   const cloudSaveKey = 'save';
-  let activeAds = 0;
-  let audioMuted = false;
-
-  // Единый Web Audio контекст для звуков обёртки
-  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-
-  function syncAudioState() {
-    const shouldMute = document.hidden || activeAds > 0;
-    if (shouldMute !== audioMuted) {
-      audioMuted = shouldMute;
-      const change = shouldMute ? audioCtx.suspend() : audioCtx.resume();
-      change.catch(console.warn);
-    }
-    document.querySelectorAll('audio, video').forEach(el => {
-      el.muted = shouldMute;
-    });
-  }
-
-  document.addEventListener('visibilitychange', syncAudioState);
+  let cloudWrites = Promise.resolve();
 
   async function init() {
     try {
       await vkBridge?.send('VKWebAppInit');
     } catch (e) {
+      if (local) vkBridge = null;
       console.warn('VK Bridge init failed:', e);
     }
     return { lang: getLang() };
@@ -48,10 +33,10 @@ const YG = window.YG = (() => {
     } catch (e) {
       console.warn('Local save failed:', e);
     }
-    try {
-      await vkBridge?.send('VKWebAppStorageSet', { key: cloudSaveKey, value });
-    } catch (e) {
-      console.warn('VK cloud save failed:', e);
+    if (vkBridge) {
+      cloudWrites = cloudWrites.then(()=>vkBridge.send('VKWebAppStorageSet',{ key:cloudSaveKey, value }))
+        .catch(e=>console.warn('VK cloud save failed:',e));
+      await cloudWrites;
     }
   }
 
@@ -85,20 +70,20 @@ const YG = window.YG = (() => {
 
   async function showAd(adFormat, onClose, onRewarded) {
     if (!vkBridge) {
+      if (local && adFormat==='reward') {
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        onRewarded?.();
+      }
       onClose?.();
       return;
     }
 
-    activeAds++;
     try {
-      syncAudioState();
       const response = await vkBridge.send('VKWebAppShowNativeAds', { ad_format: adFormat });
       if (response?.result === true) onRewarded?.();
     } catch (e) {
       console.warn('VK ad failed:', e);
     } finally {
-      activeAds--;
-      syncAudioState();
       onClose?.();
     }
   }
@@ -111,19 +96,25 @@ const YG = window.YG = (() => {
     return showAd('reward', onClose, onRewarded);
   }
 
-  // Простой синтезатор звука (не нужны mp3 файлы, не весит ничего)
-  function beep(freq = 440, duration = 0.08) {
-    if (document.hidden || activeAds > 0) return;
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + duration);
+  async function showLeaderboard(waves) {
+    const method = 'VKWebAppShowLeaderBoardBox';
+    try {
+      if (!vkBridge || vkBridge.supports?.(method)===false) return false;
+      const result = await vkBridge.send(method,{user_result:waves});
+      return result?.success===true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function getPlayerName() {
+    try {
+      if (!vkBridge || vkBridge.supports?.('VKWebAppGetUserInfo')===false) return '';
+      const user = await vkBridge.send('VKWebAppGetUserInfo');
+      return [user?.first_name,user?.last_name].filter(Boolean).join(' ').slice(0,36);
+    } catch {
+      return '';
+    }
   }
 
   return {
@@ -136,6 +127,7 @@ const YG = window.YG = (() => {
     load,
     showInterstitial,
     showRewarded,
-    beep
+    showLeaderboard,
+    getPlayerName
   };
 })();

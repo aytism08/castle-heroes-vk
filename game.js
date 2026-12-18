@@ -4,27 +4,65 @@
   let lang = YG.getLang();
   document.documentElement.lang = lang;
   const t = (ru, en) => lang === 'ru' ? ru : en;
+  const label = key=>t(...Campaign.labels[key]);
   const $ = id => document.getElementById(id);
   const canvas = $('field');
   const ctx = canvas.getContext('2d');
-  const data = await YG.load({ bestWave: 0, gold: 0 });
-  let saving = Promise.resolve();
+  const data = await YG.load({
+    bestWave:0, gold:0, maxUnlockedLevel:1, unlockedSlots:2,
+    hiredHeroes:['knight','peasant'], activeSquad:['knight','peasant'],
+    isGreatest:false, seenDialogs:[], equipment:{},
+    pendingReward:null, pendingFinale:false, pendingCasualties:[], crystals:0,
+    castleUpgrades:{ treasury:0, barracks:0, armory:0, tactics:0, tavernLinks:0 },
+    endlessBestWave:0, pendingRunReward:null, playerName:''
+  });
+  data.maxUnlockedLevel = Math.min(20,Math.max(1,Math.floor(data.maxUnlockedLevel)||1));
+  data.unlockedSlots = Math.min(4,Math.max(2,Math.floor(data.unlockedSlots)||2));
+  data.isGreatest = data.isGreatest===true;
+  data.hiredHeroes = [...new Set((Array.isArray(data.hiredHeroes)?data.hiredHeroes:[]))]
+    .filter(key=>key==='knight' || key==='peasant' || Object.hasOwn(Campaign.hires,key));
+  data.activeSquad = [...new Set(Array.isArray(data.activeSquad)?data.activeSquad:[])]
+    .filter(key=>data.hiredHeroes.includes(key)).slice(0,data.unlockedSlots);
+  const nonnegative = value=>{
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0,Math.floor(number)) : 0;
+  };
+  data.gold = nonnegative(data.gold);
+  data.crystals = nonnegative(data.crystals);
+  data.endlessBestWave = nonnegative(data.endlessBestWave);
+  data.castleUpgrades = Object.fromEntries(Object.keys(Campaign.castle)
+    .map(key=>[key,Math.min(5,nonnegative(data.castleUpgrades?.[key]))]));
+  data.playerName = typeof data.playerName==='string' ? data.playerName.trim().slice(0,36) : '';
+  if (!Array.isArray(data.seenDialogs)) data.seenDialogs = [];
+  const gear = Campaign.economy.upgrades;
+  const campaignRankLimit = Campaign.economy.campaignUpgradeLimit;
+  data.equipment = Object.fromEntries(Object.entries(gear).map(([key,spec])=>{
+    const saved = data.equipment?.[key];
+    const points = nonnegative(saved?.points ?? data.upgrades?.[key]);
+    const rank = nonnegative(saved?.rank ?? Math.ceil(points/spec.legacy));
+    return [key,{rank,points}];
+  }));
+  delete data.upgrades;
+  delete data.perks;
+  const upgradeLimit = ()=>data.isGreatest ? Infinity : campaignRankLimit;
+  const gearBonus = key=>{
+    const { rank,points } = data.equipment[key];
+    return rank>upgradeLimit() ? Math.min(points,campaignRankLimit*gear[key].gain) : points;
+  };
+  const greatest = ()=>label('greatest');
+  let selectedLevel = data.maxUnlockedLevel;
   function save() {
-    const snapshot = { ...data };
-    saving = saving.then(() => YG.save(snapshot)).catch(console.warn);
+    const snapshot = JSON.parse(JSON.stringify(data));
+    YG.save(snapshot).catch(console.warn);
   }
 
-  const unitTypes = () => [
-    [t('Крестьянин с копьём','Peasant with Spear'), 34, 11, 4, 1, '#71b748'],
-    [t('Рыцарь-Аскет','Ascetic Knight'), 54, 16, 6, 1, '#3385dc'],
-    [t('Маг','Mage'), 30, 12, 5, 6, '#9852df'],
-    [t('Паладин','Paladin'), 72, 10, 3, 1, '#edaa32'],
-    [t('Метатель кинжалов','Dagger Thrower'), 25, 7, 3, 3, '#c53c4d'],
-    [t('Гоблин','Goblin'), 30, 9, 5, 1, '#ae522c'],
-    [t('Дух ветра','Wind Spirit'), 35, 10, 6, 2, '#55a6bb'],
-    [t('Чернокнижник','Warlock'), 41, 12, 4, 4, '#e8b236'],
-    [t('Демон Астероида','Asteroid Demon'), 120, 20, 4, 2, '#a72849']
-  ];
+  function removeFallen(keys) {
+    data.hiredHeroes = data.hiredHeroes.filter(key=>!keys.includes(key));
+    data.activeSquad = data.activeSquad.filter(key=>!keys.includes(key));
+    data.pendingCasualties = [];
+    if (keys.length) offers = null;
+  }
+
   const skillTypes = () => [
     [t('Удар копьём (2 кл.)','Spear Thrust (2 tiles)'), t('Двойной урон всем врагам в двух клетках справа.','Deals double damage to all enemies in the next two tiles to the right.')],
     [t('Удар по области','Area Slash'), t('Наносит ×1,6 урона всем врагам в радиусе 2 клеток.','Deals 1.6× damage to all enemies within 2 tiles.')],
@@ -35,13 +73,29 @@
   const distance = (a,b) => Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y));
   const living = u => u.hp > 0;
   const speed = u => Math.max(1,u.speed - (u.slow ? 2 : 0));
-  const damage = u => Math.round(u.attack * (u.slow ? .6 : 1));
-  const pick = list => list[Math.floor(Math.random()*list.length)];
+  function damage(u) {
+    const rage = u.key==='berserker' ? 1+.45*(1-u.hp/u.max) : 1;
+    const aura = u.enemy && u.key!=='lord' && enemies.some(e=>e.key==='lord' && living(e)) ? 1.25 : 1;
+    return Math.round(u.attack*rage*aura*(u.slow ? .6 : 1));
+  }
+  const random = ()=>headlessBattle ? headlessBattle.random() : Math.random();
+  const pick = list => list[Math.floor(random()*list.length)];
   let party, enemies, units, wave, queue, actor, moved, aiming, revived, mode, offers;
-  let types, skills;
+  let skills = skillTypes();
+  let biome, round, run = null;
   let clock = 0, due = 0, next = null, effects = [], motion, shake = 0;
-  let ad = false, sound = true;
+  const soundPreference = 'asket_muted';
+  let ad = false, isMuted = false;
+  try { isMuted = localStorage.getItem(soundPreference)==='1'; } catch {}
+  const narrowViewport = matchMedia('(max-width:760px), (pointer:coarse)');
+  const needsRotation = ()=>window.innerHeight>window.innerWidth && narrowViewport.matches;
+  let windowFocused = document.hasFocus();
+  const foreground = ()=>windowFocused && !document.hidden && !needsRotation();
+  const battleActive = ()=>mode==='battle' && foreground() && !ad;
+  const playerReady = ()=>battleActive() && !isAutoBattle && actor && !actor.enemy && living(actor) && !next;
+  let isAutoBattle = false, autoUnlocked = false;
   let healAvailable = false;
+  let headlessBattle = null;
   // Traditional Welsh air Llwyn Onn (The Ash Grove), Edward Jones,
   // The Bardic Museum (1802). Four four-bar phrases in D major.
   // Each row holds a chord and a melody in MIDI pitches. Zero extends a note.
@@ -81,7 +135,7 @@
     [45,64,0,0,0,62,0,0,0],   [41,60,0,0,0,59,0,0,0],
     [40,52,57,57,0,57,0,56,0], [45,57,0,0,0,69,0,0,0]
   ];
-  let music, volume, lowpass, source, currentScore;
+  let music, masterGain, musicGain, lowpass, source, currentScore;
   const loops = new Map();
   let offset = 0, startedAt = 0;
 
@@ -176,65 +230,76 @@
     return buffer;
   }
   function audioEnabled() {
-    return sound && !ad && !document.hidden && mode!=='pause' && mode!=='healing';
+    return !isMuted && !ad && !headlessBattle && foreground() && mode!=='pause' && mode!=='healing' && mode!=='auto-confirm';
   }
   function syncAudio() {
     if (!music) return;
     const score = mode==='battle' ? 'battle' : 'menu';
     const audible = audioEnabled();
-    if (!audible) {
-      for (const effect of activeEffects) effect.stop();
+    const scoreChanged = score!==currentScore;
+    masterGain.gain.value = audible ? 1 : 0;
+    if (!audible || scoreChanged) {
+      for (const effect of activeEffects) {
+        effect.disconnect();
+        effect.stop();
+      }
       activeEffects.clear();
-    }
-    if (source && (!audible || score!==currentScore)) {
-      offset = (offset+music.currentTime-startedAt)%source.buffer.duration;
-      const now = music.currentTime;
-      const level = volume.gain.value;
-      volume.gain.cancelScheduledValues(now);
-      volume.gain.setValueAtTime(level,now);
-      volume.gain.linearRampToValueAtTime(0,now+.012);
-      source.stop(now+.012);
-      source = null;
+      if (source) {
+        offset = (offset+music.currentTime-startedAt)%source.buffer.duration;
+        source.disconnect();
+        source.stop();
+        source = null;
+      }
     }
     if (!audible || source) return;
-    if (score!==currentScore) offset = 0;
+    if (scoreChanged) offset = 0;
     currentScore = score;
     if (!loops.has(score)) loops.set(score,renderLoop(score));
     source = music.createBufferSource();
     source.buffer = loops.get(score);
     source.loop = true;
-    volume = music.createGain();
-    volume.connect(lowpass);
-    source.connect(volume);
+    source.connect(musicGain);
     startedAt = music.currentTime;
     lowpass.frequency.value = score==='battle' ? 500 : 540;
-    volume.gain.setValueAtTime(0,startedAt);
-    volume.gain.linearRampToValueAtTime(.035,startedAt+.18);
+    musicGain.gain.cancelScheduledValues(startedAt);
+    musicGain.gain.setValueAtTime(0,startedAt);
+    musicGain.gain.linearRampToValueAtTime(.035,startedAt+.18);
     source.start(startedAt,offset);
   }
   document.addEventListener('click',event=>{
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || !audioEnabled()) return;
     if (!music) {
       music = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = music.createGain();
+      masterGain.connect(music.destination);
+      musicGain = music.createGain();
       lowpass = music.createBiquadFilter();
       lowpass.type = 'lowpass';
       lowpass.Q.value = -.5;
-      lowpass.connect(music.destination);
+      musicGain.connect(lowpass);
+      lowpass.connect(masterGain);
     }
     if (music.state!=='running') music.resume().catch(console.warn);
     syncAudio();
   });
   const soundButton = $('sound');
   function updateSoundLabel() {
-    soundButton.textContent = t('Звук','Sound')+(sound?' ✓':' ×');
-    soundButton.setAttribute('aria-pressed',sound);
+    soundButton.textContent = t('Звук','Sound')+(isMuted?' ×':' ✓');
+    soundButton.setAttribute('aria-pressed',!isMuted);
   }
   soundButton.onclick = ()=>{
     if (ad) return;
-    sound = !sound;
+    isMuted = !isMuted;
+    try { localStorage.setItem(soundPreference,isMuted?'1':'0'); } catch {}
     updateSoundLabel();
     syncAudio();
   };
+  window.addEventListener('storage',event=>{
+    if (event.key!==soundPreference) return;
+    isMuted = event.newValue==='1';
+    updateSoundLabel();
+    syncAudio();
+  });
 
   // Effects bypass the music low-pass so the short transients stay distinct.
   const activeEffects = new Set();
@@ -247,9 +312,9 @@
     envelope.gain.setValueAtTime(0,now);
     envelope.gain.linearRampToValueAtTime(level,now+attack);
     envelope.gain.exponentialRampToValueAtTime(.00001,end);
-    envelope.connect(music.destination);
+    envelope.connect(masterGain);
 
-    let node, frequency;
+    let node, frequency, filter;
     if (type==='noise') {
       if (!noiseBuffer) {
         // Keep sound generation independent of the combat random rolls.
@@ -260,7 +325,7 @@
       }
       node = music.createBufferSource();
       node.buffer = noiseBuffer;
-      const filter = music.createBiquadFilter();
+      filter = music.createBiquadFilter();
       filter.type = 'bandpass';
       filter.Q.value = resonance;
       node.connect(filter);
@@ -276,7 +341,12 @@
     const sweep = type==='triangle' || from<150 ? duration*.3 : duration;
     frequency.exponentialRampToValueAtTime(to,now+sweep);
     activeEffects.add(node);
-    node.onended = ()=>activeEffects.delete(node);
+    node.onended = ()=>{
+      activeEffects.delete(node);
+      node.disconnect();
+      filter?.disconnect();
+      envelope.disconnect();
+    };
     node.start(now);
     node.stop(end);
   }
@@ -311,79 +381,145 @@
       effectLayer('sine',2210,2080,.16,.014);
     }
   }
-  function unit(id, scale=1) {
-    const [name,hp,attack,speed,range,color] = types[id];
-    const max = Math.round(hp*scale);
-    return { id,name,max,hp:max,attack:Math.round(attack*scale),speed,range,color,enemy:id>=4 };
+  function unit(key,scale=1,ally=false) {
+    const [name,hp,attack,speed,range,color,id] = Campaign.units[key];
+    const bonus = key=>ally ? gearBonus(key) : 0;
+    const title = ally && data.isGreatest ? 1.1 : 1;
+    const barracks = ally ? data.castleUpgrades.barracks*.05 : 0;
+    const armory = ally ? data.castleUpgrades.armory*.05 : 0;
+    const initiative = ally ? data.castleUpgrades.tactics : 0;
+    const max = Math.round((hp*scale+bonus('hp'))*title*(1+barracks));
+    return { key,id,name:t(...name),max,hp:max,attack:Math.round((attack*scale+bonus('attack'))*title*(1+armory)),
+      speed:speed+bonus('speed')+initiative,range,color,enemy:!ally,shield:0,slow:0,cooldown:0,
+      poison:0,turns:0,armor:(({ lavaImp:2, deathKnight:3, berserker:1 })[key] ?? 0)+bonus('armor') };
   }
+  const hero = key=>unit(key,1,true);
   function start() {
-    party = [0,1,2,3].map(id => unit(id));
-    revived = false;
-    wave = 0;
+    if (!data.activeSquad.length || selectedLevel>data.maxUnlockedLevel) return;
+    prepareCampaignBattle(selectedLevel);
     battle();
   }
-  function battle(retry=false) {
+  function prepareCampaignBattle(level) {
+    run = null;
+    isAutoBattle = autoUnlocked = false;
+    wave = level;
+    biome = Campaign.biomes[Math.floor((wave-1)/5)][0];
+    revived = false;
+    party = data.activeSquad.map(hero);
+    const [,spawn,stats] = Campaign.levels[wave-1];
+    const recovery = level===1 && recoverySquad();
+    enemies = (recovery ? ['goblin'] : spawn.split(' ')).map((key,index)=>{
+      const [hp,attack] = recovery ? [19,4] : stats[index];
+      const enemy = unit(key);
+      enemy.max = enemy.hp = hp;
+      enemy.attack = attack;
+      enemy.boss = wave%5===0 && index===0;
+      return enemy;
+    });
+  }
+  function prepareBattle(retry=false) {
     healAvailable = retry;
-    if (!retry) {
-      wave++;
-      if (wave > data.bestWave) {
-        data.bestWave = wave;
-        save();
-      }
-      const ids = wave%5 === 0 ? [5,7,8,6,4] : [4,5,5,4];
-      if (wave%5 && wave>1) ids.push(wave===2 ? 6 : 7);
-      if (wave%5 && wave>=3) ids[0] = 6;
-      enemies = ids.map(id => unit(id,1+(wave-1)*.16));
-    }
     units = [...party,...enemies];
-    const rows = [0,2,1,4,3];
+    const rows = [2,1,3,0,4];
+    const reserved = retry ? enemies.filter(living).map(({x,y})=>({x,y})) : [];
     units.forEach((u,i) => {
       const index = u.enemy ? i-party.length : i;
-      u.y = u.enemy && enemies.length===5 ? index : rows[index];
-      u.x = u.enemy ? (u.range===1 ? 4 : 6) : [1,2,0,1][index];
-      if (wave===1 && u.enemy && index===1) u.x = 3;
-      Object.assign(u,{ shield:0, slow:0, cooldown:0 });
+      if (!retry || !u.enemy) {
+        u.y = rows[index%rows.length];
+        u.x = u.enemy ? (index>=rows.length ? 5 : u.range===1 ? (index===0 ? 4 : 5) : 6) : [1,0,1,0][index];
+        if (retry && reserved.some(c=>!distance(u,c))) {
+          const free = cells.find(c=>c.x<3 && !reserved.some(other=>!distance(c,other))) ||
+            cells.find(c=>!reserved.some(other=>!distance(c,other)));
+          if (free) Object.assign(u,free);
+        }
+        if (retry) reserved.push({x:u.x,y:u.y});
+      }
+      Object.assign(u,{ shield:0, slow:0, cooldown:0, poison:0, turns:0 });
     });
     queue = [];
+    actor = null;
+    round = 0;
     effects = [];
     motion = next = null;
-    resume();
-    turn(retry);
+  }
+  function battle(retry=false) {
+    isAutoBattle = autoUnlocked = false;
+    prepareBattle(retry);
+    const begin = ()=>{
+      resume();
+      turn();
+    };
+    if (!retry && run?.modifier) {
+      const box = panel('dialog',label('bossBanner'));
+      const portraitCanvas = portrait(enemies[0]);
+      portraitCanvas.className = 'dialog-portrait';
+      box.append(portraitCanvas);
+      element('h3',box,enemies[0].name);
+      element('strong',box,t(...run.modifier.name)).className = 'boss-modifier';
+      button(box,label('toBattle'),begin,true);
+      resize();
+    } else if (!retry && !run && Campaign.dialogs[wave] && !data.seenDialogs.includes(wave)) {
+      dialogue(wave,()=>{
+        data.seenDialogs.push(wave);
+        save();
+        begin();
+      });
+      resize();
+    } else begin();
   }
   function resume() {
     mode = 'battle';
-    $('pause').before(soundButton);
+    $('app').dataset.mode = mode;
+    $('autobattle').before(soundButton);
+    updateAutoButton();
     syncAudio();
     document.querySelector('header').inert = false;
     document.querySelector('footer').inert = false;
     $('menu').replaceChildren();
-    if (!document.hidden) YG.gameplayStart();
+    if (battleActive()) YG.gameplayStart();
+    scheduleAutoTurn();
+    resize();
   }
   function later(ms,action) {
     due = clock+ms;
     next = action;
   }
-  function turn(playerFirst=false) {
-    if (!enemies.some(living)) {
-      data.gold += 35+wave*5;
-      save();
-      shop();
-      return;
+  function performBattleAction() {
+    const action = next;
+    next = null;
+    action();
+  }
+  function turn() {
+    const won = !enemies.some(living);
+    if (won || !party.some(living)) {
+      if (headlessBattle) {
+        headlessBattle.result = won;
+        return;
+      }
+      if (won) return run ? waveVictory() : victory();
+      return defeat();
     }
-    if (!party.some(living)) return defeat();
     queue = queue.filter(living);
     if (!queue.length) {
+      round++;
       queue = units.filter(living).sort((a,b)=>speed(b)-speed(a));
-      if (playerFirst) {
-        const first = queue.findIndex(u=>!u.enemy);
-        queue.unshift(...queue.splice(first,1));
-      }
       for (const u of queue) u.countered = false;
     }
     actor = queue.shift();
+    actor.turns++;
+    if (actor.poison>0) {
+      actor.poison--;
+      takeHit(actor,Math.max(4,Math.round(actor.max*.09)),false,true);
+      if (!living(actor)) {
+        later(500,turn);
+        hud();
+        return;
+      }
+    }
     actor.cooldown = Math.max(0,actor.cooldown-1);
     moved = aiming = false;
     if (actor.enemy) later(520,bot);
+    else scheduleAutoTurn();
     hud();
   }
   function finish() {
@@ -392,10 +528,10 @@
     hud();
   }
   const occupied = cell => units.find(u=>living(u) && !distance(u,cell));
-  function reachable() {
+  function reachable(limit=Math.ceil(speed(actor)/2)) {
     const paths = new Map([[actor,[]]]);
     for (const [from,path] of paths) {
-      if (path.length >= Math.ceil(speed(actor)/2)) continue;
+      if (path.length >= limit) continue;
       for (const c of cells) {
         if (distance(from,c)===1 && !paths.has(c) && !occupied(c)) paths.set(c,[...path,c]);
       }
@@ -410,41 +546,124 @@
     effectLayer('noise',520,130,.15,.12);
     later(motion.duration+60,()=>{
       if (actor.enemy) bot();
-      else if (targets().length || (!actor.cooldown && special().length)) hud();
-      else turn();
+      else if (isAutoBattle) autoTurn();
+      else hud();
     });
     hud();
   }
   function targets() {
     return (actor.enemy ? party : enemies).filter(u=>living(u) && distance(actor,u)<=actor.range);
   }
+  function adjacentHex(a,b) {
+    const dy = Math.abs(a.y-b.y);
+    if (!dy) return Math.abs(a.x-b.x)===1;
+    return dy===1 && (b.x===a.x || b.x===a.x+(a.y%2 ? 1 : -1));
+  }
+  function summonCell() {
+    if (enemies.filter(living).length>=5) return;
+    return cells.find(c=>adjacentHex(actor,c) && !occupied(c));
+  }
   function special() {
-    switch(actor.id) {
-      case 0: return enemies.filter(u=>living(u) && u.y===actor.y && u.x>actor.x && u.x<=actor.x+2);
-      case 1: return enemies.filter(u=>living(u) && distance(actor,u)<=2);
-      case 2: return enemies.filter(living);
-      case 3: return party.filter(living);
+    if (actor.cooldown) return [];
+    const ability = Campaign.abilities[actor.key];
+    if (ability?.summon) return summonCell() ? [actor] : [];
+    if (ability?.area) return party.filter(u=>living(u) && adjacentHex(actor,u));
+    if (ability) return targets();
+    switch(actor.key) {
+      case 'peasant': return enemies.filter(u=>living(u) && u.y===actor.y && u.x>actor.x && u.x<=actor.x+2);
+      case 'knight': return enemies.filter(u=>living(u) && distance(actor,u)<=2);
+      case 'mage': return enemies.filter(living);
+      case 'paladin': return party.filter(living);
       default: return [];
     }
   }
   function bot() {
+    const options = special().sort((a,b)=>a.hp-b.hp);
+    if (options.length) return strike(options[0],true);
     const victims = targets().sort((a,b)=>a.hp-b.hp);
     if (victims.length) return strike(victims[0]);
-    if (moved) return finish();
-    const paths = reachable();
-    const nearest = c => Math.min(...party.filter(living).map(u=>distance(c,u)));
-    const best = [...paths.keys()].sort((a,b)=>nearest(a)-nearest(b))[0];
-    if (best) move(paths.get(best));
-    else finish();
+    if (!moved && approach(party)) return;
+    finish();
   }
+  function approach(opponents) {
+    const foes = opponents.filter(living);
+    const path = [...reachable(Infinity)].find(([cell])=>foes.some(u=>distance(cell,u)<=actor.range));
+    if (!path) return false;
+    move(path[1].slice(0,Math.ceil(speed(actor)/2)));
+    return true;
+  }
+  function scheduleAutoTurn() {
+    if (isAutoBattle && actor && !actor.enemy && living(actor) && !next) later(330,autoTurn);
+  }
+  function autoTurn() {
+    if (!isAutoBattle) return;
+    const skillTargets = special();
+    const healing = actor.key==='paladin';
+    const usefulHeal = healing && skillTargets.some(u=>u.hp<u.max);
+    const usefulAttack = Campaign.abilities[actor.key] || actor.key==='peasant' || actor.key==='knight' ||
+      (actor.key==='mage' && skillTargets.filter(u=>!u.slow).length>=2);
+    if (skillTargets.length && (usefulHeal || usefulAttack)) return strike(skillTargets.sort((a,b)=>a.hp+a.shield-b.hp-b.shield)[0],true);
+
+    const victims = targets();
+    if (victims.length) {
+      if (actor.range===1) victims.sort((a,b)=>a.hp+a.shield-b.hp-b.shield);
+      else {
+        const priority = u=>(u.hp+u.shield+u.armor<=damage(actor)?100:0)+
+          (u.key==='necromancer'?45:0)+(u.boss?20:0)+(u.range>1?12:0)+u.attack/2;
+        victims.sort((a,b)=>priority(b)-priority(a) || a.hp-b.hp);
+      }
+      return strike(victims[0]);
+    }
+    if (!moved && approach(enemies)) return;
+    finish();
+  }
+  const autoButton = $('autobattle');
+  function updateAutoButton() {
+    autoButton.textContent = label(isAutoBattle?'autoActive':'autoBattle');
+    autoButton.setAttribute('aria-pressed',isAutoBattle);
+  }
+  function setAutobattle(enabled) {
+    isAutoBattle = enabled;
+    aiming = false;
+    if (!enabled && next===autoTurn) next = null;
+    scheduleAutoTurn();
+    updateAutoButton();
+    hud();
+  }
+  autoButton.onclick = ()=>{
+    if (!battleActive()) return;
+    if (autoUnlocked) return setAutobattle(!isAutoBattle);
+    const box = panel('auto-confirm',label('autoBattle'));
+    box.setAttribute('role','dialog');
+    box.setAttribute('aria-modal','true');
+    box.setAttribute('aria-label',label('autoBattle'));
+    element('p',box,label('autoConfirm'));
+    const status = element('small',box);
+    status.setAttribute('role','status');
+    button(box,label('autoEnable'),()=>advertise(()=>{
+      autoUnlocked = true;
+      resume();
+      setAutobattle(true);
+    },true,()=>{
+      status.textContent = label('adNotCompleted');
+    }),true);
+    button(box,label('cancel'),resume).focus();
+  };
   function float(u,text,color,speech=false) {
+    if (headlessBattle) return;
     effects.push({ x:u.x,y:u.y,text,color,speech,start:clock });
   }
-  function takeHit(u,hit,crit=false) {
+  function takeHit(u,hit,crit=false,ignoreArmor=false) {
+    hit = Math.max(1,hit-(ignoreArmor?0:u.armor));
+
     const absorbed = Math.min(hit,u.shield);
     u.shield -= absorbed;
     u.hp = Math.max(0,u.hp-hit+absorbed);
     float(u,'−'+(hit-absorbed)+(crit?'!':''),crit?'#ffdd51':'#fff');
+    if (!u.hp && !u.enemy && !headlessBattle) {
+      data.pendingCasualties = party.filter(member=>!living(member)).map(member=>member.key);
+      save();
+    }
     if (!u.hp) float(u,pick([t('Сокрушён!','Vanquished!'),t('В прах!','To dust!'),t('Я пал…','I fall…')]),'#fff',true);
     else if (absorbed===hit) float(u,t('Броня крепка!','Armor holds!'),'#ffdf96',true);
     else if (crit) float(u,t('Критический удар!','Critical strike!'),'#ffd65b',true);
@@ -453,6 +672,7 @@
   function retaliate(defenders) {
     if (!living(actor) || !defenders.length) return finish();
     const defender = defenders.shift();
+    if (!living(defender) || distance(actor,defender)!==1) return retaliate(defenders);
     defender.countered = true;
     later(350,()=>{
       motion = { actor:defender, start:clock, target:actor, duration:300 };
@@ -461,39 +681,65 @@
       later(145,()=>{
         impact(defender);
         shake = 120;
-        takeHit(actor,Math.round(damage(defender)*.6));
+        applyAttack(defender,actor,Math.round(damage(defender)*.6));
         retaliate(defenders);
       });
     });
   }
+  function healUnit(u,amount) {
+    const restored = Math.min(amount,u.max-u.hp);
+    u.hp += restored;
+    if (restored) float(u,'+'+restored,'#78ffb2');
+  }
+  function applyAttack(source,target,hit,crit=false,ability=null) {
+    const before = target.hp;
+    takeHit(target,hit,crit,ability?.pierce);
+    if (ability?.drain) healUnit(source,Math.round((before-target.hp)*.5));
+    if (!living(target)) return;
+    if (ability?.poison) {
+      target.poison = 2;
+      float(target,label('poisoned'),'#c1f372',true);
+    }
+  }
   function strike(target,skill=false) {
-    const victims = skill ? special() : [target];
+    const ability = skill ? Campaign.abilities[actor.key] : null;
+    const victims = skill && (!ability || ability.area) ? special() : [target];
     if (!victims.length) return;
-    if (skill) actor.cooldown = 3;
+    if (skill) actor.cooldown = (ability?.recharge ?? 2)+1;
     aiming = false;
     motion = { actor, start:clock, target:victims[0], duration:300 };
     windup(actor);
-    if (skill && actor.id===1) float(actor,t('За замок!','For the castle!'),'#ffdc67',true);
+    if (ability) float(actor,t(...ability.name),'#ffdc67',true);
+    if (skill && actor.key==='knight') float(actor,t('За замок!','For the castle!'),'#ffdc67',true);
     later(145,()=>{
       shake = 140;
       const defenders = [];
       let critical = false;
       for (const u of victims) {
-        if (skill && actor.id===3) {
+        if (ability?.summon) {
+          const cell = summonCell();
+          if (cell) {
+            const skeleton = Object.assign(unit('skeleton',.65),cell);
+            enemies.push(skeleton);
+            units.push(skeleton);
+            float(skeleton,label('summoned'),'#bce098',true);
+          }
+        } else if (skill && actor.key==='paladin') {
           const heal = Math.min(16,u.max-u.hp);
           u.hp += heal;
           u.shield += 10;
           float(u,'+'+heal+'  ◆10','#78ffb2');
-        } else if (skill && actor.id===2) {
+        } else if (skill && actor.key==='mage') {
           u.slow = 2;
           float(u,t('Оковы!','Shackled!'),'#efaaff');
         } else {
-          const crit = Math.random()<.17;
+          const crit = random()<(ability?.crit ?? .17);
           critical ||= crit;
-          const factor = skill ? (actor.id===0 ? 2 : 1.6) : 1;
-          const hit = Math.round(damage(actor)*factor*(crit ? 1.5 : 1));
-          takeHit(u,hit,crit);
-          if (distance(actor,u)===1 && living(u) && !u.countered && !u.slow && !u.stunned) {
+          const factor = ability?.factor ?? (skill && !ability ? (actor.key==='peasant' ? 2 : 1.6) : 1);
+          const criticalFactor = actor.key==='crossbow' ? 2.15 : 1.5;
+          const hit = Math.round(damage(actor)*factor*(crit ? criticalFactor : 1));
+          applyAttack(actor,u,hit,crit,ability);
+          if (!ability?.noCounter && distance(actor,u)===1 && living(u) && !u.countered && !u.slow && !u.stunned) {
             defenders.push(u);
           }
         }
@@ -504,31 +750,52 @@
     hud();
   }
   function hud() {
-    $('wave').textContent = t('Волна ','Wave ')+wave;
+    if (headlessBattle) return;
+    $('wave').textContent = run ? label('wave')+' '+wave : label('level')+wave;
+    $('boss-label').hidden = !enemies.some(u=>u.boss && living(u));
+    $('boss-label').textContent = run?.modifier ? t(...run.modifier.name) : label('bossBanner');
+    $('money-label').textContent = label('gold');
     $('money').textContent = data.gold;
     $('queue').replaceChildren(...[actor,...queue.filter(living)].map(u=>portrait(u)));
     portrait(actor,$('portrait'));
     $('name').textContent = actor.name;
-    $('stats').textContent = '♥ '+actor.hp+'/'+actor.max+'   ⚔ '+damage(actor)+'   ➤ '+speed(actor)+'   ◎ '+actor.range+(actor.shield?'   ◆ '+actor.shield:'');
-    const skill = skills[actor.id];
-    $('skill').disabled = !!(actor.enemy || next || actor.cooldown);
-    $('end').disabled = !!(actor.enemy || next);
+    $('stats').textContent = '♥ '+actor.hp+'/'+actor.max+'   ⚔ '+damage(actor)+'   ➤ '+speed(actor)+'   ◎ '+actor.range+
+      (actor.armor?'   ▣ '+actor.armor:'')+(actor.shield?'   ◆ '+actor.shield:'');
+    const skill = actorSkill();
+    $('skill').disabled = !playerReady() || !skill || !special().length;
+    $('skill').hidden = actor.enemy || !skill;
+    $('end').disabled = !playerReady();
     $('heal').hidden = !healAvailable;
-    $('heal').disabled = !!(actor.enemy || next) || !party.some(u=>living(u) && u.hp<u.max);
+    $('heal').disabled = !playerReady() || !party.some(u=>living(u) && u.hp<u.max);
     $('heal').textContent = t('Полное исцеление 100% (Реклама)','Full Heal 100% (Ad)');
     $('end').textContent = t('Конец хода','End turn');
     $('skill').textContent = skill ? (aiming?t('Отмена','Cancel'):'✦ '+skill[0]+(actor.cooldown?' ('+actor.cooldown+')':'')) : t('Ход врага','Enemy turn');
+    const detail = $('ability-detail');
+    detail.textContent = abilityText(actor);
+    detail.hidden = !detail.textContent;
     updateHint();
+  }
+  function actorSkill(u=actor) {
+    const ability = Campaign.abilities[u.key];
+    if (ability) return [t(...ability.name),t(...ability.description)];
+    return ['peasant','knight','mage','paladin'].includes(u.key) ? skills[u.id] : null;
+  }
+  function abilityText(u) {
+    const profile = Campaign.enemyProfiles[u.key];
+    if (profile) return profile.map(pair=>t(...pair)).join(' · ');
+    const skill = actorSkill(u);
+    return skill ? skill.join(' · ')+(u.key==='berserker' ? ' '+t(...Campaign.rage) : '') : '';
   }
   const skillButton = $('skill');
   let hoveringSkill = false;
   let holdingSkill = false;
   let holdTimer;
   function updateHint() {
-    const skill = skills[actor.id];
-    $('hint').textContent = actor.enemy ? t('Противник действует…','Enemy acting…') :
+    if (!actor || mode!=='battle') return;
+    const skill = actorSkill();
+    $('hint').textContent = isAutoBattle ? label('autoActive') : actor.enemy ? t('Противник действует…','Enemy acting…') :
       aiming ? skill[1] + (special().length ? t(' · Выберите цель',' · Pick a target') : t(' · Нет целей',' · No targets')) :
-      hoveringSkill || holdingSkill ? skill[1] :
+      skill && (hoveringSkill || holdingSkill) ? skill[1] :
       moved ? t('Атакуйте или завершите ход','Attack or end turn') :
       t('♦ Ход · Янтарная рамка — атака','♦ Move · Amber outline to attack');
   }
@@ -563,14 +830,14 @@
   skillButton.onpointerup = releaseSkill;
   skillButton.onpointercancel = releaseSkill;
   skillButton.onclick = event=>{
-    if (suppressTap && event.detail) return;
+    if (!playerReady() || skillButton.disabled || (suppressTap && event.detail)) return;
     aiming = !aiming;
     effectLayer('triangle',530,310,.085,.045);
     hud();
   };
-  $('end').onclick = finish;
+  $('end').onclick = ()=>{ if (playerReady()) finish(); };
   canvas.onclick = e=>{
-    if (mode!=='battle' || next || actor.enemy) return;
+    if (!playerReady()) return;
     const c = cellAt(e);
     if (!c) return;
     const target = occupied(c);
@@ -596,6 +863,7 @@
   function panel(state,title) {
     if (mode==='battle') YG.gameplayStop();
     mode = state;
+    $('app').dataset.mode = state;
     document.querySelector('header').inert = true;
     document.querySelector('footer').inert = true;
     $('menu').replaceChildren();
@@ -604,45 +872,67 @@
     const box = element('section',$('menu'));
     box.className = 'box';
     element('h2',box,title);
-    element('div',box,t('Лучшая волна ','Best wave ')+data.bestWave+t('  ·  Золото ','  ·  Gold ')+data.gold);
+    if (state!=='dialog' && state!=='auto-confirm') balances(box);
     return box;
   }
+  function balances(parent) {
+    const line = element('div',parent);
+    line.className = 'balances';
+    currency(element('span',line,label('gold')+data.gold),'gold');
+    currency(element('span',line,label('crystals')+' '+data.crystals),'crystal').className = 'crystal';
+    return line;
+  }
+  function currency(el,key) {
+    const icon = document.createElement('img');
+    icon.src = 'assets/'+key+'.svg';
+    icon.alt = '';
+    icon.className = 'currency-icon';
+    el.prepend(icon);
+    return el;
+  }
+  const crystalAmount = amount=>label('awardedCrystals')+' +'+amount;
   $('pause').onclick = ()=>{
     const box = panel('pause',t('Пауза','Pause'));
-    element('p',box,t('♥ Здоровье · ⚔ Урон · ➤ Скорость · ◎ Дальность · ◆ Щит','♥ Health · ⚔ Damage · ➤ Speed · ◎ Range · ◆ Shield'));
+    element('p',box,t('♥ Здоровье · ⚔ Урон · ➤ Скорость · ◎ Дальность · ▣ Броня · ◆ Щит','♥ Health · ⚔ Damage · ➤ Speed · ◎ Range · ▣ Armor · ◆ Shield'));
     element('p',box,t('Сначала двигайтесь, затем атакуйте. Навыки перезаряжаются два хода.','Move first, then attack. Skills recharge for two turns.'));
     element('p',box,t('В ближнем бою отряд контратакует раз за раунд с силой 60%. Замедление блокирует контратаку.','Adjacent units counter once per round for 60% damage. Slowed units cannot counter.'));
     button(box,t('Продолжить','Resume'),resume,true);
+    if (run) button(box,label('finishRun'),finishRun);
+    else {
+      button(box,label('campaignMap'),showHub);
+      button(box,label('mainMenu'),goHome);
+    }
   };
   function advertise(action,rewarded=true,onCancel) {
+    if (ad) return;
     ad = true;
+    $('menu').inert = true;
     syncAudio();
     let earned = false, closed = false;
     function close() {
       if (closed) return;
       closed = true;
       ad = false;
+      $('menu').inert = false;
       if (!rewarded || earned) action();
       else if (onCancel) onCancel();
       else $('menu').querySelector('h2').textContent = t('Награда не получена','No reward received');
       syncAudio();
     }
     try {
-      if (rewarded) YG.showRewarded(()=>earned=true,close);
-      else YG.showInterstitial(close);
+      const request = rewarded ? YG.showRewarded(()=>earned=true,close) : YG.showInterstitial(close);
+      Promise.resolve(request).catch(close);
     } catch {
       close();
     }
   }
   $('heal').onclick = ()=>{
-    if (!healAvailable || mode!=='battle' || ad || next || actor.enemy) return;
+    if (!playerReady() || !healAvailable) return;
     panel('healing',t('Полное исцеление','Full Heal'));
     advertise(()=>{
       healAvailable = false;
       for (const u of party.filter(living)) {
-        const restored = u.max-u.hp;
-        u.hp = u.max;
-        if (restored) float(u,'+'+restored,'#78ffb2');
+        healUnit(u,u.max);
       }
       resume();
       magicResonance(true);
@@ -652,95 +942,689 @@
       float(actor,t('Награда не получена','No reward received'),'#ffdf96',true);
     });
   };
-  function defeat() {
+  function defeat(quick=false) {
     $('heal').hidden = true;
-    const box = panel('defeat',t('Поражение','Defeat'));
-    if (!revived) {
-      element('p',box,t('Отряд вернётся с 50% здоровья. Первый ход ваш.','Your squad returns with 50% health. You move first.'));
-      button(box,t('Второй шанс: воскресить отряд (Реклама)','Second chance: revive squad (Ad)'),()=>advertise(()=>{
-        revived = true;
-        party.forEach(u=>u.hp=Math.ceil(u.max/2));
-        battle(true);
-        magicResonance(true);
-      }));
+    if (run && revived) return finishRun();
+    const box = panel(quick?'quick-defeat':'defeat',label('defeat'));
+    box.classList.add('defeat-panel');
+    showCasualties(box,data.pendingCasualties);
+    const canRevive = !revived;
+    const advice = run ? 'runReviveAdvice' : canRevive ? 'defeatAdvice' : 'defeatReplayAdvice';
+    element('p',box,label(advice)).className = 'defeat-hint';
+    const actions = element('div',box);
+    actions.className = 'defeat-actions';
+    const status = element('small',box);
+    status.className = 'quick-status';
+    status.setAttribute('role','status');
+    button(actions,label('secondChance'),()=>advertise(()=>{
+      revived = true;
+      party.forEach(u=>u.hp=Math.ceil(u.max*.6));
+      enemies.filter(living).forEach(u=>u.hp+=Math.floor((u.max-u.hp)/2));
+      data.pendingCasualties = [];
+      save();
+      battle(true);
+      magicResonance(true);
+    },true,()=>{ status.textContent = label('adNotCompleted'); })).disabled = !canRevive;
+    if (run) button(actions,label('finishRun'),finishRun,true);
+    else {
+      button(actions,label('campaignMap'),quick?showHub:()=>advertise(showHub,false));
+      button(actions,label('toTavern'),()=>{
+        abandonBattle();
+        shop();
+      },true);
     }
-    button(box,t('Новый забег','New run'),()=>advertise(start,false),true);
   }
-  function shop(refresh=true,elite=false) {
-    $('heal').hidden = true;
-    if (refresh) {
-      const boost = n => elite ? Math.round(n*1.5) : n;
-      const heal = boost(25), health = boost(12), power = boost(3);
-      const attack = boost(6), initiative = boost(1);
-      const recruit = pick(party.filter(u=>!living(u))) || pick(party);
-      const pool = [
-        [t('Помощь лекаря','Healer'),'+'+heal+t(' HP всем живым',' HP to all survivors'),15,3,()=>{
-          for (const u of party.filter(living)) u.hp = Math.min(u.max,u.hp+heal);
-        }],
-        [t('Блокнот Гения','Genius Notebook'),'+'+health+t(' макс. HP отряду',' max HP for all'),32,2,()=>{
-          for (const u of party) {
-            u.max += health;
-            if (living(u)) u.hp += health;
-          }
-        }],
-        [t('Копьё Справедливости','Spear of Justice'),'+'+power+t(' урона отряду',' damage for all'),38,0,()=>{
-          for (const u of party) u.attack += power;
-        }]
-      ];
-      const training = '+'+attack+t(' урона, +',' damage, +')+initiative+t(' скорость',' speed');
-      const hiring = elite ? t('Нанять снова · −33%','Rehire · −33%') : t('Нанять снова','Rehire');
-      const price = elite && !living(recruit) ? 16 : 24;
-      offers = [[recruit.name,living(recruit)?training:hiring,price,recruit.id,()=>{
-        if (living(recruit)) {
-          recruit.attack += attack;
-          recruit.speed += initiative;
-        } else recruit.hp = recruit.max;
-      }]];
-      while (offers.length<3) offers.push(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+  function goHome() {
+    if (mode==='battle') YG.gameplayStop();
+    abandonBattle();
+    titleScreen();
+  }
+  function abandonBattle() {
+    if (data.pendingCasualties?.length) {
+      removeFallen(data.pendingCasualties);
+      save();
     }
-    const box = panel('shop',t('Таверна','Tavern')+'  ·  +'+(35+wave*5) + t(' зол.',' gold'));
-    $('money').textContent = data.gold;
+    next = motion = actor = null;
+    effects = [];
+    canvas.style.cursor = 'default';
+  }
+  function simulateQuickBattle(level,roll=Math.random) {
+    const previous = {
+      party,enemies,units,wave,queue,actor,moved,aiming,revived,biome,round,run,
+      clock,due,next,effects,motion,shake,isAutoBattle,autoUnlocked,healAvailable,headlessBattle
+    };
+    const simulation = { result:null, random:roll };
+    headlessBattle = simulation;
+    try {
+      prepareCampaignBattle(level);
+      prepareBattle();
+      isAutoBattle = true;
+      turn();
+      const won = Campaign.resolveQuickBattle(()=>{
+        if (simulation.result!==null) return simulation.result;
+        if (!next || round>36) return false;
+        clock = due;
+        performBattleAction();
+        return simulation.result;
+      });
+      return { won, party, enemies, fallen:party.filter(u=>!living(u)).map(u=>u.key) };
+    } finally {
+      ({
+        party,enemies,units,wave,queue,actor,moved,aiming,revived,biome,round,run,
+        clock,due,next,effects,motion,shake,isAutoBattle,autoUnlocked,healAvailable,headlessBattle
+      } = previous);
+    }
+  }
+  function quickBattle(level) {
+    if (!data.activeSquad.length || !clearedLevel(level)) return;
+    const result = simulateQuickBattle(level);
+    if (!result.won) {
+      prepareCampaignBattle(level);
+      party = result.party;
+      enemies = result.enemies;
+      data.pendingCasualties = result.fallen;
+      save();
+      return defeat(true);
+    }
+    const reward = goldReward(level);
+    offers = null;
+    removeFallen(result.fallen);
+    data.pendingReward = { level,reward,fallen:result.fallen, quick:true };
+    save();
+    rewardScreen();
+  }
+  function scheduleWinForecast(level,output) {
+    const trials = 50;
+    let completed = 0;
+    let wins = 0;
+    let seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    const roll = ()=>{
+      seed = (Math.imul(seed,1664525)+1013904223)>>>0;
+      return seed/2**32;
+    };
+    output.textContent = label('quickForecastPending');
+    let timer = setTimeout(batch,0);
+    function batch() {
+      if (!output.isConnected || mode!=='hub') return;
+      const deadline = performance.now()+6;
+      do {
+        if (simulateQuickBattle(level,roll).won) wins++;
+        completed++;
+      } while (completed<trials && performance.now()<deadline);
+      if (completed<trials) {
+        timer = setTimeout(batch,0);
+      } else {
+        const chance = new Intl.NumberFormat(lang,{style:'percent'}).format(wins/trials);
+        output.textContent = label('quickForecast')+' ≈ '+chance;
+      }
+    }
+    return ()=>clearTimeout(timer);
+  }
+  const clearedLevel = level=>level<data.maxUnlockedLevel || (level===20 && data.isGreatest);
+  function showHub() {
+    abandonBattle();
+    $('app').classList.remove('title');
+    const box = panel('hub',label('returnToCampaign'));
+    const mapGold = box.children[1];
+    mapGold.classList.add('map-gold');
+    const bar = element('div',box);
+    bar.className = 'hub-bar';
+    bar.append(box.firstElementChild,mapGold);
+    if (data.isGreatest) element('strong',bar,greatest()).className = 'greatest';
+    button(bar,label('mainMenu'),goHome);
+    bar.append(soundButton);
+    const hasSquad = data.activeSquad.length>0;
+    if (hasSquad) squadSlots(box,false);
+    else {
+      const recruit = element('div',box);
+      recruit.className = 'hub-recruit';
+      element('span',recruit,label('needLiving'));
+      button(recruit,label('hireInTavern'),()=>shop(),true);
+      addRecruitmentFunding(recruit,showHub);
+    }
+    const map = element('div',box);
+    map.className = 'campaign-map';
+    const positions = Campaign.drawMap(map,t);
+    let selectedButton;
+    for (const [i,[x,y]] of positions.entries()) {
+      const level = i+1;
+      const locked = level>data.maxUnlockedLevel;
+      const cleared = clearedLevel(level);
+      const boss = level%5===0;
+      const node = button(map,(locked?'🔒 ':boss?'♛ ':'')+level,()=>{
+        if (level===selectedLevel) return;
+        selectedLevel = level;
+        updateSelection();
+      });
+      node.className = 'map-node '+(locked?'locked':cleared?'cleared':'current')+(boss?' boss':'');
+      node.style.left = x/10+'%';
+      node.style.top = y/4.2+'%';
+      node.disabled = locked;
+      node.title = t(...Campaign.levels[i][0])+(boss?' · '+label('boss'):'');
+      node.setAttribute('aria-label',level+' · '+node.title+(locked?' · '+label('locked'):''));
+      node.dataset.level = level;
+      if (level===selectedLevel) selectedButton = node;
+    }
+    const actions = element('div',box);
+    actions.className = 'hub-actions';
+    if (hasSquad) button(actions,t('Таверна','Tavern'),()=>shop());
+    const fight = button(actions,'',start,true);
+    const quick = button(actions,label('quickBattle'),()=>{
+      const level = selectedLevel;
+      if (!clearedLevel(level)) return;
+      status.textContent = '';
+      advertise(()=>quickBattle(level),true,()=>{ status.textContent = label('adNotCompleted'); });
+    },true);
+    const forecast = element('output',actions);
+    forecast.className = 'quick-forecast';
+    forecast.id = 'quick-forecast';
+    forecast.title = label('quickForecastDetails');
+    let cancelForecast;
+    const destination = element('small',actions);
+    destination.className = 'map-destination';
+    const hint = element('small',actions,label('quickBattleHint'));
+    hint.className = 'quick-hint';
+    hint.id = 'quick-hint';
+    quick.setAttribute('aria-describedby',forecast.id+' '+hint.id);
+    const status = element('small',actions);
+    status.className = 'quick-status';
+    status.setAttribute('role','status');
+    function updateSelection() {
+      selectedButton?.setAttribute('aria-pressed','false');
+      selectedButton = map.querySelector('[data-level="'+selectedLevel+'"]');
+      selectedButton.setAttribute('aria-pressed','true');
+      fight.textContent = label('fightLevel')+selectedLevel+')';
+      quick.hidden = !hasSquad || !clearedLevel(selectedLevel);
+      hint.hidden = quick.hidden;
+      status.textContent = '';
+      destination.textContent = t(...Campaign.levels[selectedLevel-1][0]);
+      cancelForecast?.();
+      fight.disabled = quick.disabled = !hasSquad;
+      forecast.hidden = fight.disabled;
+      if (!fight.disabled) cancelForecast = scheduleWinForecast(selectedLevel,forecast);
+    }
+    updateSelection();
+  }
+
+  function statsLine(u) {
+    return '♥ '+u.max+'  ⚔ '+u.attack+'  ➤ '+u.speed+'  ◎ '+u.range+(u.armor?'  ▣ '+u.armor:'');
+  }
+  function squadSlots(box,inShop) {
     const row = element('div',box);
-    row.className = elite ? 'row elite' : 'row';
-    for (const offer of offers) {
-      const [name,desc,cost,id,buy] = offer;
-      const card = element('article',row);
-      card.append(portrait(party[id]));
-      const label = element('div',card,name);
-      element('small',label,desc);
-      if (elite) element('small',label,t('✦ Усилено','✦ Boosted'));
-      const sold = offer.sold;
-      button(card,sold?t('Куплено','Sold'):cost+t(' з.',' g'),()=>{
-        data.gold -= cost;
-        offer.sold = true;
-        buy();
-        effectLayer('sine',1160,980,.22,.035);
-        save();
-        shop(false,elite);
-      },true).disabled = sold || data.gold<cost || (id===3 && cost===15 && !party.some(u=>living(u)&&u.hp<u.max));
+    row.className = 'squad-slots';
+    for (let i=0;i<4;i++) {
+      const slot = element('div',row);
+      slot.className = 'squad-slot';
+      if (i>=data.unlockedSlots) {
+        element('small',slot,'🔒 '+label('slot')+(i+1));
+        if (!inShop) continue;
+        const cost = tavernPrice(Campaign.economy.slotGold[i-2]);
+        const unlock = price=>{
+          data.gold -= price;
+          data.unlockedSlots++;
+          save();
+          shop();
+        };
+        currency(button(slot,cost+t(' зол.',' gold'),()=>unlock(cost)),'gold').disabled = i!==data.unlockedSlots || cost>data.gold;
+        if (i===2) button(slot,label('adSlot'),()=>advertise(()=>unlock(0)));
+        continue;
+      }
+      const key = data.activeSquad[i];
+      if (key) {
+        const member = hero(key);
+        slot.append(portrait(member));
+        element('small',slot,statsLine(member));
+      }
+      const picker = element('label',slot);
+      picker.className = 'squad-picker';
+      const display = element('span',picker,key?t(...Campaign.units[key][0]):label('emptySlot'));
+      display.setAttribute('aria-hidden','true');
+      const select = element('select',picker);
+      select.setAttribute('aria-label',label('squadSlot')+(i+1));
+      for (const candidate of ['',...data.hiredHeroes]) {
+        const option = element('option',select,candidate?t(...Campaign.units[candidate][0]):label('emptySlot'));
+        option.value = candidate;
+      }
+      select.value = key || '';
+      select.onchange = ()=>{
+        const squad = [...data.activeSquad];
+        const replacement = select.value;
+        const existing = squad.indexOf(replacement);
+        if (existing>=0 && existing!==i) squad[existing] = key;
+        squad[i] = replacement;
+        const updated = squad.filter(Boolean);
+        if (updated.length || data.activeSquad.length===0) {
+          data.activeSquad = updated;
+          save();
+        }
+        if (inShop) shop();
+        else showHub();
+      };
     }
-    button(box,t('Элитный завоз x1.5 (Реклама)','Elite Stock x1.5 (Ad)'),()=>advertise(()=>shop(true,true)));
-    button(box,t('В бой','Fight')+' →',()=>battle(),true);
   }
-  async function loadArt(src) {
-    const image = new Image();
-    image.src = src;
-    await image.decode();
-    return image;
+  const tavernPrice = base=>Math.ceil(base*(100-data.castleUpgrades.tavernLinks*5)/100);
+  const recruitPrice = key=>tavernPrice(Campaign.hires[key]*(1-(offers?.hireDiscount ?? 0)));
+  function recruitsForHire() {
+    return Object.keys(Campaign.hires).filter(key=>!data.hiredHeroes.includes(key));
   }
-  const [scenery, atlas] = await Promise.all([loadArt('valley.png'), loadArt('units.png')]);
+  function recruitmentFunding() {
+    if (data.activeSquad.length) return 0;
+    const cheapest = Math.min(...recruitsForHire().map(recruitPrice));
+    return Number.isFinite(cheapest) && data.gold<cheapest ?
+      Math.max(Campaign.economy.recruitmentGold,cheapest-data.gold) : 0;
+  }
+  function addRecruitmentFunding(parent,render) {
+    if (!recruitmentFunding()) return;
+    const status = element('small',parent);
+    status.setAttribute('role','status');
+    const reward = button(parent,label('recruitmentAd'),()=>advertise(()=>{
+      const amount = recruitmentFunding();
+      if (!amount) return;
+      data.gold += amount;
+      save();
+      render();
+    },true,()=>{ status.textContent = label('adNotCompleted'); }),true);
+    reward.classList.add('recruitment-ad');
+  }
+  function shop(refresh=false) {
+    if (!offers || refresh) {
+      const eligible = Object.keys(gear).filter(key=>data.equipment[key].rank<upgradeLimit());
+      offers = {
+        special:refresh && eligible.length ? pick(eligible) : null,
+        hireDiscount:refresh ? pick([.10,.15,.20]) : 0,
+        gearDiscount:refresh ? pick([.10,.15,.20]) : 0,
+        sold:new Set()
+      };
+    }
+    const scroll = mode==='shop' ? $('menu').scrollTop : 0;
+    const box = panel('shop',run?label('miniTavern'):t('Таверна','Tavern'));
+    box.firstElementChild.id = 'tavern-title';
+    box.setAttribute('role','dialog');
+    box.setAttribute('aria-modal','true');
+    box.setAttribute('aria-labelledby','tavern-title');
+    squadSlots(box,true);
+    if (recruitmentFunding()) {
+      const recruit = element('div',box);
+      recruit.className = 'hub-recruit';
+      addRecruitmentFunding(recruit,shop);
+    }
+    if (!run) element('p',box,label('farmAdvice')).className = 'defeat-advice';
+    if (recoverySquad() && !run) element('p',box,t(
+      'Один копейщик может заработать золото в облегчённом бою на уровне 1.',
+      'A lone peasant can earn gold in an easier fight on level 1.'
+    )).className = 'defeat-advice';
+    function displayShelf(key,style) {
+      const section = element('section',box);
+      section.className = 'tavern-shelf '+style;
+      element('h3',section,label(key));
+      const cards = element('div',section);
+      cards.className = 'tavern-cards';
+      return cards;
+    }
+    const recruits = displayShelf('hireSection','tavern-recruits');
+    const upgrades = displayShelf('gearSection','tavern-gear');
+    function card(key,name,desc,cost,member,{capped=false,featured=false}={}) {
+      const item = element('article',member?recruits:upgrades);
+      if (featured) item.classList.add('special-offer');
+      const emblem = element('div',item);
+      emblem.className = 'tavern-emblem';
+      emblem.setAttribute('aria-hidden','true');
+      if (member) emblem.append(portrait(member));
+      else emblem.textContent = gear[key].icon;
+      element('strong',item,name);
+      element('small',item,desc);
+      const sold = !member && offers.sold.has(key);
+      const unavailable = capped || sold;
+      const purchase = button(item,capped?label('maxRank'):sold?t('Куплено','Sold'):cost+t(' зол.',' gold'),()=>{
+        if (unavailable || data.gold<cost) return;
+        data.gold -= cost;
+        if (member) {
+          data.hiredHeroes.push(key);
+          if (data.activeSquad.length<data.unlockedSlots) data.activeSquad.push(key);
+        } else {
+          const upgrade = data.equipment[key];
+          upgrade.rank++;
+          upgrade.points += gear[key].gain+(featured ? gear[key].bonus : 0);
+          offers.sold.add(key);
+        }
+        save();
+        shop();
+      },true);
+      if (!unavailable) currency(purchase,'gold');
+      purchase.disabled = unavailable || data.gold<cost;
+    }
+    for (const key of recruitsForHire()) {
+      const member = hero(key);
+      card(key,member.name,[statsLine(member),abilityText(member)].join(' · '),recruitPrice(key),member);
+    }
+    if (!recruits.children.length) element('p',recruits,label('allHired'));
+    for (const [key,spec] of Object.entries(gear)) {
+      const {rank} = data.equipment[key];
+      const limit = upgradeLimit();
+      const rankLabel = label('upgradeRank')+' '+Math.min(rank,limit)+(Number.isFinite(limit)?'/'+limit:'');
+      const featured = offers.special===key;
+      const gain = spec.gain+(featured ? spec.bonus : 0);
+      const cost = tavernPrice((spec.gold+spec.step*rank)*(featured ? 1-offers.gearDiscount : 1));
+      const description = [rankLabel,'+'+gain+t(...spec.stat)];
+      if (featured) description.push(label('betterOffer'));
+      card(key,t(...spec.name),description.join(' · '),cost,null,{capped:rank>=limit,featured});
+    }
+    const actions = element('div',box);
+    actions.className = 'tavern-actions';
+    button(actions,label('refreshStock'),()=>advertise(()=>shop(true)));
+    button(actions,label(run?'backToRun':'backToMap'),run?()=>intermission():showHub,true);
+    $('menu').scrollTop = scroll;
+  }
+
+  const recoverySquad = ()=>data.activeSquad.length===1 && data.activeSquad[0]==='peasant';
+  function goldReward(level) {
+    const base = run ? 35+level*5 : level===1 && recoverySquad() ? Campaign.economy.recoveryGold :
+      Campaign.economy.campaignGold[level-1]*(clearedLevel(level) ? Campaign.economy.replayFactor : 1);
+    return Math.round(base*(1+data.castleUpgrades.treasury*.1));
+  }
+  const endlessEnemies = [...new Set(Campaign.levels.flatMap(([,line])=>line.split(' ')))];
+  const endlessBosses = Campaign.levels.filter((_,i)=>i%5===4).map(([,line])=>line.split(' ')[0]);
+  const regularEnemies = endlessEnemies.filter(key=>!endlessBosses.includes(key));
+
+  function startEndless() {
+    if (!data.isGreatest) return;
+    if (data.pendingRunReward) return runResults();
+    if (data.pendingReward) return rewardScreen();
+    if (data.pendingFinale) return finale();
+    $('pause').ariaLabel = t('Пауза','Pause');
+    $('app').classList.remove('title');
+    run = { cleared:0, roster:new Map(), modifier:null };
+    revived = false;
+    wave = 0;
+    nextWave();
+  }
+  function nextWave() {
+    if (!run || !data.activeSquad.length) return;
+    wave++;
+    isAutoBattle = autoUnlocked = false;
+    if (wave%3===1) biome = pick(Campaign.biomes.filter(([key])=>wave===1 || key!==biome))[0];
+    party = data.activeSquad.map(key=>{
+      const member = hero(key);
+      const previous = run.roster.get(key);
+      if (previous) member.hp = Math.max(1,Math.round(member.max*previous.hp/previous.max));
+      return member;
+    });
+    const bossWave = wave%5===0;
+    const count = Math.min(5,2+Math.floor((wave-1)/3));
+    const pool = [...regularEnemies];
+    const ids = Array.from({length:count-(bossWave?1:0)},()=>pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+    if (bossWave) ids.unshift(pick(endlessBosses));
+    const scale = 1+(wave-1)*.10;
+    enemies = ids.map(key=>unit(key,scale));
+    run.modifier = bossWave ? pick(Campaign.bossModifiers) : null;
+    if (run.modifier) {
+      const boss = enemies[0];
+      const mod = run.modifier;
+      boss.boss = true;
+      boss.max = boss.hp = Math.round(boss.max*(mod.hp ?? 1));
+      boss.attack = Math.round(boss.attack*(mod.attack ?? 1));
+      boss.speed += mod.speed ?? 0;
+    }
+    battle();
+  }
+  function waveVictory() {
+    run.cleared = wave;
+    const fallen = party.filter(u=>!living(u)).map(u=>u.key);
+    removeFallen(fallen);
+    for (const member of party.filter(living)) run.roster.set(member.key,{hp:member.hp,max:member.max});
+    for (const key of fallen) run.roster.delete(key);
+    data.endlessBestWave = Math.max(data.endlessBestWave,wave);
+    const reward = goldReward(wave);
+    data.gold += reward;
+    offers = null;
+    save();
+    intermission(reward,fallen);
+  }
+  function intermission(reward=0,fallen=[]) {
+    const box = panel('intermission',label('waveCleared')+' · '+wave);
+    if (reward) currency(element('strong',box,'+'+reward+t(' зол.',' gold')),'gold').className = 'reward-amount';
+    element('p',box,label('bestWave')+' · '+data.endlessBestWave);
+    showCasualties(box,fallen);
+    const able = data.activeSquad.length>0;
+    if (!able) element('p',box,label('needLiving'));
+    button(box,label('miniTavern'),()=>shop());
+    button(box,t('В бой','Fight')+' · '+label('wave')+' '+(wave+1),nextWave,true).disabled = !able;
+    button(box,label('finishRun'),finishRun);
+  }
+  function finishRun() {
+    if (!run) return;
+    data.pendingRunReward = { waves:run.cleared, crystals:run.cleared*2 };
+    run = null;
+    abandonBattle();
+    save();
+    runResults();
+  }
+  function runResults() {
+    const result = data.pendingRunReward;
+    $('app').classList.remove('title');
+    const box = panel('run-results',label('runResults'));
+    element('p',box,label('clearedWaves')+' · '+result.waves);
+    element('p',box,label('bestWave')+' · '+data.endlessBestWave);
+    if (result.crystals) currency(element('strong',box,crystalAmount(result.crystals)),'crystal').className = 'reward-amount crystal';
+    const status = element('small',box);
+    status.setAttribute('role','status');
+    function claim(multiplier) {
+      if (data.pendingRunReward!==result) return;
+      data.crystals += result.crystals*multiplier;
+      data.pendingRunReward = null;
+      save();
+      titleScreen();
+    }
+    if (result.crystals) {
+      button(box,label('doubleCrystals'),()=>advertise(()=>claim(2),true,()=>{
+        status.textContent = label('adNotCompleted');
+      }),true);
+    }
+    button(box,result.crystals?label('collectCrystals'):label('mainMenu'),()=>claim(1));
+  }
+
+  function showCastle() {
+    if (!Campaign.castleUnlocked(data.isGreatest)) return;
+    $('app').classList.remove('title');
+    const box = panel('castle',label('castle'));
+    const list = element('div',box);
+    list.className = 'castle-upgrades';
+    for (const [key,[name,description,icon]] of Object.entries(Campaign.castle)) {
+      const rank = data.castleUpgrades[key];
+      const cost = (rank+1)*5;
+      const row = element('article',list);
+      const symbol = element('span',row,icon);
+      symbol.className = 'castle-symbol';
+      symbol.setAttribute('aria-hidden','true');
+      const info = element('div',row);
+      element('strong',info,t(...name)+' · '+rank+'/5');
+      element('small',info,t(...description));
+      const upgrade = button(row,rank===5?label('maxRank'):label('upgrade')+' '+cost,()=>{
+        if (data.castleUpgrades[key]!==rank || data.crystals<cost || rank>=5) return;
+        data.crystals -= cost;
+        data.castleUpgrades[key]++;
+        save();
+        showCastle();
+      },true);
+      if (rank<5) currency(upgrade,'crystal');
+      upgrade.disabled = rank===5 || data.crystals<cost;
+    }
+    button(box,label('mainMenu'),titleScreen);
+  }
+  function showRanking() {
+    $('app').classList.remove('title');
+    const box = panel('ranking','🏆 '+label('ranking'));
+    element('p',box,label('localRanking')).className = 'ranking-caption';
+    const scroll = element('div',box);
+    scroll.className = 'ranking-scroll';
+    const table = element('table',scroll);
+    const head = element('tr',element('thead',table));
+    for (const key of ['rank','player','bestWave']) element('th',head,label(key)).scope = 'col';
+    const rows = [...Campaign.rivals.map(([score,ru,en])=>({score,name:t(ru,en)})),
+      {score:data.endlessBestWave,name:data.playerName || label('heroNick'),self:true}];
+    rows.sort((a,b)=>b.score-a.score);
+    const body = element('tbody',table);
+    let playerCell;
+    rows.forEach(({score,name,self},index)=>{
+      const row = element('tr',body);
+      element('td',row,String(index+1));
+      const cell = element('td',row,name);
+      element('td',row,String(score));
+      if (self) {
+        row.className = 'ranking-self';
+        playerCell = cell;
+      }
+    });
+    function setName(name) {
+      playerCell.textContent = name;
+      if (data.isGreatest) element('small',playerCell,greatest()).className = 'greatest';
+    }
+    setName(data.playerName || label('heroNick'));
+    const nickname = element('div',box);
+    nickname.className = 'ranking-name';
+    const input = element('input',nickname);
+    input.value = data.playerName || '';
+    input.maxLength = 36;
+    input.placeholder = label('heroNick');
+    input.setAttribute('aria-label',label('nickname'));
+    button(nickname,label('saveNickname'),()=>{
+      data.playerName = input.value.trim();
+      setName(data.playerName || label('heroNick'));
+      save();
+    });
+    button(box,label('mainMenu'),titleScreen,true);
+    YG.showLeaderboard(data.endlessBestWave);
+    YG.getPlayerName().then(name=>{
+      if (name && !data.playerName && box.isConnected) {
+        input.placeholder = name;
+        setName(name);
+      }
+    });
+  }
+
+
+  function victory() {
+    const reward = goldReward(wave);
+    offers = null;
+    const fallen = party.filter(u=>!living(u)).map(u=>u.key);
+    removeFallen(fallen);
+    data.pendingReward = { level:wave, reward, fallen };
+    save();
+    rewardScreen();
+  }
+  function showCasualties(box,keys) {
+    if (!keys?.length) return;
+    element('p',box,label('casualties')+': '+keys.map(key=>t(...Campaign.units[key][0])).join(', '))
+      .className = 'defeat-advice';
+  }
+  function rewardScreen() {
+    const pending = data.pendingReward;
+    const box = panel(pending.quick?'quick-reward':'reward',label('victory'));
+    const crystals = Campaign.campaignCrystalReward(pending.level,data.isGreatest);
+    showCasualties(box,pending.fallen);
+    currency(element('strong',box,'+'+pending.reward+t(' зол.',' gold')),'gold').className = 'reward-amount';
+    if (crystals) currency(element('strong',box,crystalAmount(crystals)),'crystal').className = 'crystal';
+    function claim(multiplier) {
+      if (data.pendingReward!==pending) return;
+      const {level,reward} = pending;
+      const advancing = !clearedLevel(level);
+      data.gold += reward*multiplier;
+      data.crystals += crystals;
+      data.maxUnlockedLevel = Math.max(data.maxUnlockedLevel,Math.min(20,level+1));
+      selectedLevel = advancing ? data.maxUnlockedLevel : level;
+      data.pendingReward = null;
+      if (level===20 && !data.isGreatest) {
+        data.isGreatest = true;
+        data.pendingFinale = true;
+      }
+      save();
+      if (data.pendingFinale) finale();
+      else showHub();
+    }
+    const status = element('small',box);
+    status.setAttribute('aria-live','polite');
+    button(box,label('doubleReward'),()=>advertise(()=>claim(2),true,()=>{
+      status.textContent = label('adIncomplete');
+    }),true);
+    button(box,label('claimReward'),()=>claim(1));
+  }
+  function dialogue(key,done,index=0) {
+    const scene = Campaign.dialogs[key];
+    const [speaker,ru,en] = scene[index];
+    const name = t(...(speaker==='general'?Campaign.general:Campaign.units[speaker][0]));
+    const box = panel('dialog',name);
+    const figure = element('canvas',box);
+    figure.className = 'dialog-portrait';
+    portrait(speaker==='general'?{key:speaker,name,color:'#cfab73'}:unit(speaker),figure);
+    if (key===1 && speaker==='lord') {
+      const g = figure.getContext('2d');
+      g.globalCompositeOperation = 'source-atop';
+      const veil = g.createLinearGradient(0,0,128,128);
+      veil.addColorStop(0,'#af83ff55');
+      veil.addColorStop(.6,'#6b4ee41c');
+      veil.addColorStop(1,'#0d062ccc');
+      g.fillStyle = veil;
+      g.fillRect(0,0,128,128);
+      g.fillStyle = '#d8afff36';
+      for (const y of [16,39,60,79,102,114]) g.fillRect(0,y,128,1);
+    }
+    element('blockquote',box,'«'+t(ru,en)+'»');
+    const last = index===scene.length-1;
+    button(box,key==='finale'?label('continue'):last?label('toBattle'):label('next'),
+      ()=>last?done():dialogue(key,done,index+1),true);
+    button(box,label('skip'),done);
+  }
+  function finale() {
+    dialogue('finale',()=>{
+      const box = panel('triumph',label('triumph'));
+      element('p',box,label('titleGranted'));
+      element('strong',box,greatest()).className = 'greatest';
+      element('p',box,label('titleBonus'));
+      button(box,label('campaignMap'),()=>{
+        data.pendingFinale = false;
+        save();
+        showHub();
+      },true);
+    });
+  }
+
+  await CampaignArt.init();
+  const scenery = CampaignArt.image(Campaign.ART.backgrounds.valley);
+  const atlas = CampaignArt.image(Campaign.ART.atlas);
+  $('app').style.setProperty('--valley-art','url("'+CampaignArt.backgroundUrl('valley')+'")');
+  $('app').style.setProperty('--tavern-art','url("'+CampaignArt.tavernUrl()+'")');
   // Tight bounds and portrait focal points in the sprite atlas.
   const sprites = [
     [110,0,211,415,221,114], [421,0,364,416,623,101], [857,0,342,415,1037,114],
     [14,422,370,375,211,501], [456,437,348,359,581,522], [840,462,358,335,998,551],
     [17,799,368,451,164,895], [441,812,347,428,575,905], [809,799,445,445,958,910]
   ];
+  const portraitCrops = {
+    alchemist:[.30,0,.50],
+    berserker:[.20,0,.56],
+    crossbow:[.17,0,.55],
+    spider:[.14,.22,.59],
+    goblinChief:[.17,0,.61],
+    necromancer:[.24,.02,.60],
+    golem:[.19,0,.65],
+    lord:[.20,0,.61],
+    lavaImp:[.27,.01,.55],
+    hellhound:[.015,.13,.73],
+    deathKnight:[.39,0,.55],
+    voidWarlock:[.41,.01,.54]
+  };
   function portrait(u,el=document.createElement('canvas')) {
     el.width = el.height = 128;
-    el.title = u.name+' · '+u.hp+'/'+u.max+' HP';
-    el.className = u.enemy?'foe':'';
-    const [,,,,x,y] = sprites[u.id];
-    el.getContext('2d').drawImage(atlas,x-98,y-94,196,196,0,0,128,128);
+    el.title = [u.name+(u.max?' · '+u.hp+'/'+u.max+' HP':''),abilityText(u)].filter(Boolean).join('\n');
+    el.classList.toggle('foe',!!u.enemy);
+    const art = CampaignArt.actorArt(u,atlas,sprites,true);
+    const g = el.getContext('2d');
+    const crop = portraitCrops[u.key];
+    if (crop && art===CampaignArt.image(Campaign.ART.sprites[u.key])) {
+      const [x,y,size] = crop;
+      const side = size*Math.min(art.width,art.height);
+      g.drawImage(art,x*art.width,y*art.height,side,side,0,0,128,128);
+    } else g.drawImage(art,0,0,128,128);
     return el;
   }
 
@@ -762,6 +1646,9 @@
   stoneGrain();
   function titleScreen() {
     mode = 'title';
+    $('app').dataset.mode = mode;
+    $('app').classList.add('title');
+    syncAudio();
     const menu = $('menu');
     menu.replaceChildren();
     const settings = element('div',menu);
@@ -769,7 +1656,9 @@
     for (const code of ['ru','en']) {
       const toggle = button(settings,code.toUpperCase(),()=>{
         lang = code;
+        skills = skillTypes();
         document.documentElement.lang = lang;
+        $('orientation-message').textContent = label('rotateDevice');
         titleScreen();
       });
       toggle.setAttribute('aria-pressed',lang===code);
@@ -783,7 +1672,7 @@
     const g = company.getContext('2d');
     for (const [id,x,y,h] of [[0,2,64,443],[2,667,52,455],[3,387,119,435],[1,148,57,536]]) {
       const [sx,sy,w,height] = sprites[id];
-      g.drawImage(atlas,sx,sy,w,height,x,y,w*h/height,h);
+      if (atlas) g.drawImage(atlas,sx,sy,w,height,x,y,w*h/height,h);
     }
     const box = element('section',menu);
     box.className = 'box';
@@ -792,27 +1681,31 @@
     document.title = name+': '+subtitle;
     const heading = element('h1',box,name+': ');
     element('span',heading,subtitle);
-    element('p',box,t('Лучшая волна ','Best wave ')+data.bestWave);
+    balances(box);
+    if (data.isGreatest) element('p',box,greatest()).className = 'greatest';
     button(box,t('В бой','Fight'),()=>{
-      types = unitTypes();
-      skills = skillTypes();
       $('pause').ariaLabel = t('Пауза','Pause');
       $('app').classList.remove('title');
-      start();
-      resize();
-      previous = performance.now();
-      requestAnimationFrame(frame);
+      if (data.pendingReward) rewardScreen();
+      else if (data.pendingFinale) finale();
+      else showHub();
     },true);
+    const activities = element('div',box);
+    activities.className = 'title-activities';
+    const endgameOpen = Campaign.castleUnlocked(data.isGreatest);
+    const castleButton = button(activities,(endgameOpen?'':'🔒 ')+label('castle'),showCastle);
+    button(activities,'🏆 '+label('ranking'),showRanking);
+    const endlessButton = button(activities,(endgameOpen?'':'🔒 ')+label('endless'),startEndless);
+    if (!endgameOpen) {
+      const note = element('small',activities,label('endgameLocked'));
+      note.id = 'endgame-lock-note';
+      for (const locked of [castleButton,endlessButton]) {
+        locked.disabled = true;
+        locked.setAttribute('aria-describedby',note.id);
+      }
+    }
+    element('small',activities,label('bestWave')+' · '+data.endlessBestWave);
   }
-  const coin = $('coin').getContext('2d');
-  for (const [size,color] of [[11,'#994829'],[10,'#ffd452'],[7,'#df8927']]) {
-    coin.fillStyle = color;
-    coin.beginPath();
-    coin.arc(12,12,size,0,Math.PI*2);
-    coin.fill();
-  }
-  coin.fillStyle = '#ffef99';
-  coin.fillRect(10,7,4,10);
   const header = document.querySelector('header');
   const footer = document.querySelector('footer');
   let width,height,cw,ch,left,top,hexes,hover;
@@ -867,23 +1760,34 @@
       return;
     }
     ch = space/6.45;
-    cw = width*.975/7.5;
+    cw = Math.min(width*.975/7.5,ch*1.8);
     left = (width-cw*7.5)/2;
-    top = upper+(space-ch*16/3)*.86;
+    top = upper+(space-ch*16/3)*.67;
     hexes = new Map(cells.map(c=>[c,hexagon(c)]));
   }
   function landscape() {
-    const view = Math.min(scenery.width,scenery.height*width/height*1.55);
-    const offset = Math.min(scenery.width-view, (scenery.width-view)*.83);
+    if (biome!=='valley' || !scenery) {
+      const key = biome || 'valley';
+      const art = CampaignArt.image(Campaign.ART.backgrounds[key]) || CampaignArt.landscape(key);
+      const scale = Math.max(width/art.width,height/art.height);
+      ctx.drawImage(art,(width-art.width*scale)/2,(height-art.height*scale)/2,art.width*scale,art.height*scale);
+      return;
+    }
+    const scale = Math.max(width/scenery.width,height/scenery.height);
     const horizon = hexes ? top+ch*.72 : height/2;
-    const skyWidth = Math.max(view*.85,Math.min(view,horizon*7.7));
-    const skyX = offset+(view-skyWidth)*.78;
-    const skyCrop = Math.min(289,horizon*skyWidth/width*1.48);
-    ctx.drawImage(scenery,skyX,289-skyCrop,skyWidth,skyCrop,0,0,width,horizon);
-    ctx.drawImage(scenery,skyX,288,skyWidth,scenery.height-288,0,horizon-1,width,height-horizon+1);
+    const x = (width-scenery.width*scale)*.68;
+    const y = Math.max(height-scenery.height*scale,Math.min(0,horizon-289*scale));
+    ctx.drawImage(scenery,x,y,scenery.width*scale,scenery.height*scale);
   }
+  const hexPalette = {
+    valley:{ base:'#786b302e',edge:'#e8d9a872',move:'#9a702a55',moveEdge:'#fbd77cb0',selected:'#eabc3670' },
+    forest:{ base:'#113e354f',edge:'#98caba78',move:'#347b595c',moveEdge:'#b8e7b6b0',selected:'#70b97e78' },
+    lava:{ base:'#54212f48',edge:'#dfa19182',move:'#b957464f',moveEdge:'#f0ab8cb0',selected:'#d3785e78' },
+    citadel:{ base:'#20173556',edge:'#d1bcec84',move:'#5c487f65',moveEdge:'#d0b4f0ba',selected:'#9672bf78' }
+  };
   function drawBoard() {
-    const active = !actor.enemy && !next;
+    const palette = hexPalette[biome] ?? hexPalette.valley;
+    const active = playerReady();
     const paths = active && !aiming && !moved ? reachable() : new Map();
     const attacks = active ? (aiming ? special() : targets()) : [];
     let clickable = false;
@@ -894,14 +1798,14 @@
       const move = paths.has(cell);
       const focused = cell===hover && (move || target);
       if (focused) clickable = true;
-      ctx.fillStyle = selected ? '#eabc3670' : target ? '#843207a8' : move ? '#70430088' : '#13150f33';
+      ctx.fillStyle = selected ? palette.selected : target ? '#9a38246e' : move ? palette.move : palette.base;
       ctx.fill(path);
-      ctx.strokeStyle = move ? '#fbd77c99' : '#f4e9c96b';
+      ctx.strokeStyle = move ? palette.moveEdge : palette.edge;
       ctx.lineWidth = 1;
       ctx.stroke(path);
-      if (focused || selected || target) {
+      if (u?.boss || focused || selected || target) {
         ctx.save();
-        ctx.strokeStyle = focused ? '#fff8ac' : selected ? '#ffe274' : '#ffa645';
+        ctx.strokeStyle = u?.boss ? '#ff6ec9' : focused ? '#fff8ac' : selected ? '#ffe274' : '#ffa645';
         ctx.lineWidth = Math.max(2,ch*.032);
         ctx.shadowColor = '#ffaf19';
         ctx.shadowBlur = 8;
@@ -944,23 +1848,30 @@
         y += (target.y-u.y)*ch*push;
       }
     }
-    const [sx,sy,sw,sh] = sprites[u.id];
-    const h = Math.min(cw*1.12,ch*(u.id===8 ? 1.5 : 1.28));
-    const w = h*sw/sh;
+    const sprite = CampaignArt.battleFrame(u,atlas,sprites);
+    const size = u.boss ? 1.43 : 1;
+    const scale = size*Math.min(cw*1.28/sprite.width,cw*1.12/sprite.height,ch*1.28/sprite.height);
+    const w = sprite.width*scale;
     const feet = y+ch*.31;
     ctx.fillStyle = '#100e09aa';
     ctx.beginPath();
-    ctx.ellipse(x,feet,w*.52,ch*.105,0,0,Math.PI*2);
+    ctx.ellipse(x,feet,Math.min(w*.46,cw*.46*size),ch*.105,0,0,Math.PI*2);
     ctx.fill();
-    const breath = Math.sin(clock*.003+u.id)*h*.009;
-    ctx.drawImage(atlas,sx,sy,sw,sh,x-w/2,feet-h+breath,w,h-breath);
+    const vertical = scale*(1-Math.sin(clock*.003+u.id)*.009);
+    ctx.save();
+    ctx.translate(x,feet);
+    if (CampaignArt.battleMirrored(u)) ctx.scale(-1,1);
+    ctx.drawImage(sprite.image,sprite.x,sprite.y,sprite.width,sprite.height,
+      (sprite.x-sprite.footX)*scale,(sprite.y-sprite.footY)*vertical,w,sprite.height*vertical);
+    ctx.restore();
 
     const font = Math.max(11,Math.min(19,ch*.205));
     ctx.font = 'bold '+font+'px Georgia, serif';
     const bw = Math.max(font*1.8,ctx.measureText(u.hp).width+8);
     const bh = font+6;
-    const bx = Math.round(Math.min(width-bw-2,x+cw*.38-bw));
-    const by = Math.round(feet-bh*.65);
+    const narrow = cw<75;
+    const bx = Math.round(Math.max(2,Math.min(width-bw-2,narrow?x-bw/2:x+cw*.38-bw)));
+    const by = Math.round(narrow?feet+Math.min(4,ch*.04):feet-bh*.65);
     ctx.fillStyle = '#160e06';
     ctx.fillRect(bx-2,by-2,bw+4,bh+5);
     ctx.fillStyle = u===actor ? '#ffe178' : '#b99759';
@@ -972,7 +1883,7 @@
     ctx.fillText(u.hp,bx+bw/2,by+font+1);
     ctx.fillStyle = u.enemy ? '#dc6644' : '#8ac45b';
     ctx.fillRect(bx,by+bh+1,bw*u.hp/u.max,2);
-    if (u.slow || u.shield) box(bx,by-4,bw,3,u.slow?'#ed94ff':'#72eaff');
+    if (u.slow || u.shield || u.poison) box(bx,by-4,bw,3,u.poison?'#b3e946':u.slow?'#ed94ff':'#72eaff');
   }
   function drawEffects() {
     effects = effects.filter(f=>clock-f.start<940);
@@ -998,17 +1909,15 @@
   function frame(now) {
     const dt = Math.min(50,now-previous);
     previous = now;
-    if (mode==='battle' && !document.hidden) {
-      clock += dt;
-      shake = Math.max(0,shake-dt);
-      if (next && clock>=due) {
-        const action = next;
-        next = null;
-        action();
-      }
+    if (battleActive()) {
+      const elapsed = dt*(isAutoBattle?2:1);
+      clock += elapsed;
+      shake = Math.max(0,shake-elapsed);
+      if (next && clock>=due) performBattleAction();
     }
-    if (width && height) landscape();
-    if (hexes) {
+    const onField = ['battle','pause','auto-confirm','dialog','healing','defeat','reward'].includes(mode) && units;
+    if (onField && width && height) landscape();
+    if (onField && hexes) {
       ctx.save();
       if (shake) ctx.translate(Math.sin(clock)*shake/38,Math.cos(clock)*shake/45);
       drawBoard();
@@ -1018,11 +1927,41 @@
     }
     requestAnimationFrame(frame);
   }
-  document.addEventListener('visibilitychange',()=>{
+  function syncFocus() {
     syncAudio();
-    if (!document.hidden && mode==='battle') YG.gameplayStart();
+    if (mode==='battle') {
+      if (battleActive()) YG.gameplayStart();
+      else YG.gameplayStop();
+      if (actor) hud();
+    }
+  }
+  function syncOrientation() {
+    const rotated = needsRotation();
+    if ($('app').hasAttribute('data-portrait')===rotated) return;
+    $('app').toggleAttribute('data-portrait',rotated);
+    $('orientation-gate').hidden = !rotated;
+    syncFocus();
+  }
+  $('orientation-message').textContent = label('rotateDevice');
+  narrowViewport.addEventListener('change',syncOrientation);
+  window.addEventListener('resize',syncOrientation);
+  syncOrientation();
+  document.addEventListener('visibilitychange',syncFocus);
+  window.addEventListener('blur',()=>{
+    windowFocused = false;
+    syncFocus();
   });
-  titleScreen();
+  window.addEventListener('focus',()=>{
+    windowFocused = true;
+    syncFocus();
+  });
+  if (Array.isArray(data.pendingCasualties) && data.pendingCasualties.length) {
+    removeFallen(data.pendingCasualties);
+    save();
+  }
+  if (data.pendingRunReward) runResults();
+  else titleScreen();
+  requestAnimationFrame(frame);
   const observer = new ResizeObserver(resize);
   for (const el of [header,footer,canvas]) observer.observe(el);
   window.addEventListener('resize',resize);
