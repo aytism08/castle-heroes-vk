@@ -1776,7 +1776,8 @@
     const scale = Math.max(width/scenery.width,height/scenery.height);
     const horizon = hexes ? top+ch*.72 : height/2;
     const x = (width-scenery.width*scale)*.68;
-    const y = Math.max(height-scenery.height*scale,Math.min(0,horizon-289*scale));
+    const sourceHorizon = scenery.height*(289/941);
+    const y = Math.max(height-scenery.height*scale,Math.min(0,horizon-sourceHorizon*scale));
     ctx.drawImage(scenery,x,y,scenery.width*scale,scenery.height*scale);
   }
   const hexPalette = {

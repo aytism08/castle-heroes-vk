@@ -1,18 +1,18 @@
 const Campaign = (() => {
   const ART = Object.freeze({
     backgrounds: Object.freeze({
-      valley:'valley.png', forest:'assets/bg_forest.png', lava:'assets/bg_lava.png',
-      citadel:'assets/bg_citadel.png'
+      valley:'valley.webp', forest:'assets/bg_forest.webp', lava:'assets/bg_lava.webp',
+      citadel:'assets/bg_citadel.webp'
     }),
-    atlas:'units.png',
-    tavern:'assets/bg_tavern.png',
+    atlas:'units.webp',
+    tavern:'assets/bg_tavern.webp',
     sprites: Object.freeze({
-      crossbow:'assets/unit_crossbow.png', berserker:'assets/unit_berserker.png',
-      alchemist:'assets/unit_alchemist.png', spider:'assets/unit_spider.png',
-      lavaImp:'assets/lava_imp.png', hellhound:'assets/hellhound.png',
-      deathKnight:'assets/death_knight.png', voidWarlock:'assets/void_warlock.png',
-      goblinChief:'assets/unit_goblin_chief.png', necromancer:'assets/unit_necromancer.png',
-      golem:'assets/unit_fire_golem.png', lord:'assets/unit_dark_lord.png'
+      crossbow:'assets/unit_crossbow.webp', berserker:'assets/unit_berserker.webp',
+      alchemist:'assets/unit_alchemist.webp', spider:'assets/unit_spider.webp',
+      lavaImp:'assets/lava_imp.webp', hellhound:'assets/hellhound.webp',
+      deathKnight:'assets/death_knight.webp', voidWarlock:'assets/void_warlock.webp',
+      goblinChief:'assets/unit_goblin_chief.webp', necromancer:'assets/unit_necromancer.webp',
+      golem:'assets/unit_fire_golem.webp', lord:'assets/unit_dark_lord.webp'
     }),
     // Source pose: 1 faces right, -1 faces left. The renderer adapts it to the side in battle.
     spriteFacing: Object.freeze({
@@ -21,7 +21,7 @@ const Campaign = (() => {
       lavaImp:-1, hellhound:-1, deathKnight:-1, voidWarlock:-1
     }),
     portraits: Object.freeze({
-      general:'assets/portrait_general.png'
+      general:'assets/portrait_general.webp'
     })
   });
   const units = {
