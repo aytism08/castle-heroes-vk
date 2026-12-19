@@ -1091,12 +1091,16 @@
       const locked = level>data.maxUnlockedLevel;
       const cleared = clearedLevel(level);
       const boss = level%5===0;
-      const node = button(map,(locked?'🔒 ':boss?'♛ ':'')+level,()=>{
+      const node = button(map,locked?'':(boss?'♛ ':'')+level,()=>{
         if (level===selectedLevel) return;
         selectedLevel = level;
         updateSelection();
       });
       node.className = 'map-node '+(locked?'locked':cleared?'cleared':'current')+(boss?' boss':'');
+      if (locked) {
+        const lock = element('span',node,'🔒');
+        element('span',lock,' '+level).className = 'map-locked-level';
+      }
       node.style.left = x/10+'%';
       node.style.top = y/4.2+'%';
       node.disabled = locked;
@@ -1122,6 +1126,11 @@
     let cancelForecast;
     const destination = element('small',actions);
     destination.className = 'map-destination';
+    const destinationBiome = element('span',destination);
+    destinationBiome.className = 'map-destination-biome';
+    destinationBiome.hidden = true;
+    const destinationMission = document.createTextNode('');
+    destination.append(destinationMission);
     const hint = element('small',actions,label('quickBattleHint'));
     hint.className = 'quick-hint';
     hint.id = 'quick-hint';
@@ -1137,7 +1146,9 @@
       quick.hidden = !hasSquad || !clearedLevel(selectedLevel);
       hint.hidden = quick.hidden;
       status.textContent = '';
-      destination.textContent = t(...Campaign.levels[selectedLevel-1][0]);
+      const levelIndex = selectedLevel-1;
+      destinationBiome.textContent = t(...Campaign.biomes[Math.floor(levelIndex/5)][1])+' · ';
+      destinationMission.data = t(...Campaign.levels[levelIndex][0]);
       cancelForecast?.();
       fight.disabled = quick.disabled = !hasSquad;
       forecast.hidden = fight.disabled;
