@@ -313,7 +313,29 @@ header .currency-icon { margin:0 }
     min-height:0; grid-template-rows:auto auto minmax(135px,1fr) auto;
     padding:.38em; gap:.32em;
   }
-  #app[data-mode="hub"] .squad-slots { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  #app[data-mode="hub"] .squad-slots,
+  #app[data-mode="shop"] .squad-slots {
+    grid-template-columns:repeat(4,minmax(0,1fr)); gap:.28em;
+  }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-slot {
+    padding:.16em .28em; gap:.12em .3em;
+  }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-slot:has(canvas) {
+    display:grid; grid-template-columns:1.6em minmax(0,1fr);
+  }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-slot canvas {
+    width:1.6em; grid-row:1 / span 2; border-width:1px;
+  }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-slot:has(canvas) .squad-picker {
+    grid-column:2; grid-row:1;
+  }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-slot small { font-size:.72em }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-picker {
+    padding:.12em 1.1em .12em .35em; font-size:.8em;
+  }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-picker span {
+    overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  }
   .hub-bar { gap:.28em }
   .hub-bar h2 { flex:1 1 auto; font-size:1.14rem }
   .hub-bar .greatest { display:none }
@@ -329,14 +351,35 @@ header .currency-icon { margin:0 }
   .campaign-map .map-node { width:34px; min-width:0; height:27px; border-width:3px; font-size:.92em }
   .campaign-map .boss { width:43px; height:29px }
   .map-landmark { width:clamp(35px,5.5vw,57px) }
-  .map-region-name { padding:.15em .75em; font-size:.75rem }
+  .map-region-name { padding:.1em .65em; font-size:.7rem; line-height:1.1 }
+  .map-region-name:nth-of-type(1) { top:6% !important }
+  .map-region-name:nth-of-type(2) { top:32% !important }
+  .map-region-name:nth-of-type(3) { top:54% !important }
+  .map-region-name:nth-of-type(4) { top:74.5% !important }
 
-  header,footer { padding:.32em clamp(12px,2vw,24px) }
-  #queue canvas { width:clamp(20px,4.4vw,36px) }
-  #portrait { display:block; flex:0 0 auto; width:3em }
-  #hint { min-height:0; font-size:.84em }
-  #ability-detail { font-size:.84em }
-  #skill,#end { flex-shrink:0; padding:.4em .55em }
+  #app[data-mode="battle"] :is(header,footer) {
+    padding:2px clamp(7px,1.4vw,14px); gap:5px; border-width:2px;
+  }
+  #app[data-mode="battle"] :is(header,footer)::after { background-size:7px 7px }
+  #app[data-mode="battle"] header { font-size:11px }
+  #app[data-mode="battle"] #boss-label { margin-top:0; line-height:1 }
+  #app[data-mode="battle"] #queue canvas { width:clamp(17px,3.2vw,24px); border-width:2px }
+  #app[data-mode="battle"] .battle-controls button {
+    min-height:27px; padding:1px .5em; border-width:2px;
+  }
+  #app[data-mode="battle"] footer { font-size:12px }
+  #app[data-mode="battle"] #portrait { display:block; flex:0 0 auto; width:31px; border-width:2px }
+  #app[data-mode="battle"] #info {
+    min-width:0; display:flex; align-items:baseline; flex-wrap:wrap; gap:1px 6px; line-height:1.15;
+  }
+  #app[data-mode="battle"] #name { font-size:1.12em }
+  #app[data-mode="battle"] #stats { margin:0; font-size:.94em }
+  #app[data-mode="battle"] :is(#hint,#ability-detail) {
+    flex-basis:100%; min-height:0; margin:0; font-size:.91em;
+  }
+  #app[data-mode="battle"] :is(#skill,#end,#heal) {
+    flex-shrink:0; min-height:34px; padding:2px .42em; border-width:2px; line-height:1.1;
+  }
 
   #app[data-mode="title"] #menu { padding:2.2rem 0 .7rem }
   .title .box { margin-left:5vw; width:min(46vw,30rem); padding:.8em .65em }
@@ -344,13 +387,24 @@ header .currency-icon { margin:0 }
   .title .greatest { margin:.28em auto }
   #company { width:min(49vw,86vh); bottom:6% }
 
-  #app[data-mode="shop"] #menu,
   #app[data-mode="castle"] #menu,
   #app[data-mode="ranking"] #menu { padding:2.3rem .35rem .45rem }
-  .tavern-shelf { margin:.65em 0 }
-  #app[data-mode="shop"] .defeat-advice {
-    max-width:none; margin:.45em auto; padding:.32em .65em; font-size:.9em; line-height:1.25;
+  #app[data-mode="shop"] #menu { padding:.2em .4em .45em }
+  #app[data-mode="shop"] #menu > #sound {
+    top:.45em; right:1em; z-index:1; padding:.22em .5em; border-width:2px;
   }
+  #app[data-mode="shop"] .box {
+    display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:.3em;
+    padding:.4em .55em;
+  }
+  #app[data-mode="shop"] .box > * { grid-column:1 / -1 }
+  #app[data-mode="shop"] .box h2 {
+    grid-column:1; margin:0; font-size:1.2rem; text-align:left;
+  }
+  #app[data-mode="shop"] .box > .balances { grid-column:2; gap:.4em .65em; font-size:.92em }
+  #app[data-mode="shop"] .squad-slots { margin:0 }
+  #app[data-mode="shop"] .defeat-advice { display:none }
+  .tavern-shelf { margin:.3em 0 .45em }
   .tavern-shelf .tavern-cards { gap:.35em }
   .tavern-recruits article {
     flex-basis:170px; max-width:280px; padding:.46em;
@@ -361,7 +415,7 @@ header .currency-icon { margin:0 }
     grid-column:2; justify-self:start; text-align:left;
   }
   .tavern-recruits article button { grid-column:1 / -1 }
-  .tavern-recruits .tavern-emblem { width:3.1rem }
+  .tavern-recruits .tavern-emblem { width:2.55rem }
   .tavern-shelf h3 { margin-bottom:.3em }
   .castle-upgrades { gap:.19em; margin:.35em auto }
   .castle-upgrades article { padding:.23em .38em }
@@ -371,9 +425,55 @@ header .currency-icon { margin:0 }
   .ranking-scroll th,.ranking-scroll td { height:21px; padding:0 .42em; line-height:1.1 }
   .dialog-portrait { width:clamp(68px,22dvh,110px) }
   #app[data-mode="dialog"] .box { padding:.6em .85em }
+
+  @media (max-height:370px) {
+    .campaign-map { height:calc(100% - 25px); align-self:start; overflow:visible }
+    .campaign-map .map-region-name {
+      top:calc(100% + 6px) !important; width:24.5%;
+      padding:1px 2px; transform:translateX(-50%); text-align:center;
+      white-space:normal; font-size:.61rem; line-height:1.1;
+    }
+    .map-region-name:nth-of-type(1) { left:12.5% !important }
+    .map-region-name:nth-of-type(2) { left:37.5% !important }
+    .map-region-name:nth-of-type(3) { left:62.5% !important }
+    .map-region-name:nth-of-type(4) { left:87.5% !important }
+    .map-landmark { max-width:30px }
+
+    #app[data-mode="shop"] .squad-slot button { padding:.08em .3em }
+    #app[data-mode="shop"] .tavern-recruits article {
+      grid-template-columns:30px minmax(0,1fr); grid-template-rows:auto 1fr auto;
+      gap:2px 4px; padding:4px; font-size:11px;
+    }
+    #app[data-mode="shop"] .tavern-recruits .tavern-emblem {
+      grid-column:1; grid-row:1; width:30px;
+    }
+    #app[data-mode="shop"] .tavern-recruits article strong {
+      grid-column:2; grid-row:1; text-align:left; justify-self:start;
+    }
+    #app[data-mode="shop"] .tavern-recruits article small {
+      grid-column:1 / -1; grid-row:2; line-height:1.16;
+    }
+    #app[data-mode="shop"] .tavern-recruits article button {
+      grid-column:1 / -1; grid-row:3; padding:.25em .48em;
+    }
+  }
 }
 @media (min-height:410px) and (max-height:500px) and (orientation:landscape) {
   .ranking-scroll { max-height:147px }
+}
+@media (max-height:500px) and (orientation:landscape) and (max-width:620px) {
+  .hub-bar { flex-wrap:nowrap }
+  .hub-bar h2 { font-size:1rem; white-space:nowrap }
+  .hub-bar .balances { gap:.3em .55em; font-size:.84em }
+  .hub-bar button,.hub-bar #sound { padding:.22em .42em }
+  .hub-actions .map-destination { flex-basis:auto }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-slot canvas { grid-row:1 }
+  :is([data-mode="hub"],[data-mode="shop"]) .squad-slot:has(canvas) small {
+    grid-column:1 / -1; white-space:nowrap; text-align:center;
+  }
+  .campaign-map .map-node { height:24px }
+  .campaign-map .boss { width:40px; height:26px }
+  .map-region-name { padding:.09em .55em; font-size:.66rem }
 }
 
 .tavern-gear .special-offer { border-color:#9a6630; box-shadow:inset 0 0 13px #7b431449,0 0 9px #e0ad5266 }
